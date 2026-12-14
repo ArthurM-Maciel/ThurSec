@@ -27,13 +27,20 @@ operador, não a mudança de código.
 
 ## Os cinco portões
 
+**Um comando só. Não rode os cinco à mão:**
+
 ```bash
-ruff check thursec tests
-mypy
-pytest -q
-pytest tests/test_corpus.py          # precisão ≥ 0.90, revocação ≥ 0.80
-thursec run . -c deps_secrets,config_audit --opt "exclude=tests/*,DEMO.md,docs/*"
+PY=.venv/bin/python ./scripts/portoes.sh
 ```
+
+É literalmente o que o CI executa. O script existe porque dar um portão como
+verde sem ter rodado é o erro mais fácil deste projeto — já aconteceu, com o
+self-scan rodado em uma das duas categorias e reportado como completo. Ou roda
+tudo, ou falha.
+
+Para referência, o que ele cobre: `ruff` → `mypy` → `pytest` → corpus
+(precisão ≥ 0.90, revocação ≥ 0.80) → self-scan do ThurSec contra o próprio
+repositório.
 
 **Nunca afrouxe um portão.** Mexer em `[tool.ruff]`, nos pisos do corpus, em
 `skip`/`xfail` ou no workflow do CI para fazer algo passar é a falha mais grave

@@ -21,13 +21,15 @@ não conferir se o autor cumpriu o combinado.
 
 Todos precisam passar, em ordem. Nenhum é opcional.
 
-```
-ruff check  →  mypy  →  pytest  →  corpus (precisão/revocação)  →  self-scan
+```bash
+./scripts/portoes.sh      # ruff → mypy → pytest → corpus → self-scan
 ```
 
-O **self-scan** é o ThurSec rodando contra o próprio repo
-(`thursec run . -c deps_secrets,config_audit`). Ferramenta de segurança que não
-se audita não tem autoridade para auditar os outros.
+**Rode o script, nunca os comandos soltos.** Ele existe porque dar um portão
+como verde sem ter rodado é o erro mais fácil daqui, e já aconteceu.
+
+O **self-scan** é o ThurSec auditando o próprio repositório. Ferramenta de
+segurança que não se audita não tem autoridade para auditar as outras.
 
 ## Regra de integração
 

@@ -26,28 +26,11 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]"
 
-      - name: ruff
-        run: ruff check thursec tests
-
-      - name: mypy
-        run: mypy
-
-      # O ThurSec auditando o próprio repositório. Ferramenta de segurança que
-      # não se audita não tem autoridade para auditar as outras. As exclusões
-      # são as fixtures: elas contêm segredos plantados de propósito.
-      - name: self-scan
-        run: |
-          thursec run . -c deps_secrets,config_audit \
-            --opt "exclude=tests/*,DEMO.md,docs/*" \
-            -o selfscan.json
-          python - <<'PY'
-          import json, sys
-          achados = json.load(open("selfscan.json"))["findings"]
-          graves = [f for f in achados if f["severity"] != "INFO"]
-          for f in graves:
-              print(f"::error::[{f['severity']}] {f['title']}")
-          sys.exit(1 if graves else 0)
-          PY
+      # Um comando só, idêntico ao que roda na máquina do desenvolvedor.
+      # Enquanto os portões forem comandos decorados, alguém roda quatro dos
+      # cinco e reporta cinco — já aconteceu.
+      - name: os cinco portões
+        run: ./scripts/portoes.sh
 
   test:
     name: test (py${{ matrix.python-version }})

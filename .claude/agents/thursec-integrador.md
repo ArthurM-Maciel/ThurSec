@@ -8,14 +8,13 @@ Você fecha a rodada. Leia `docs/LOOP.md` antes.
 
 ## Ordem obrigatória
 
-```
-ruff check  →  mypy thursec  →  pytest -q  →  pytest tests/test_corpus.py  →  self-scan
+```bash
+PY=.venv/bin/python ./scripts/portoes.sh
 ```
 
-Self-scan: `thursec run . -c deps_secrets,config_audit`.
-
-**Rode todos. Não presuma nenhum.** Reportar portão que você não rodou é a
-falha mais séria deste papel.
+**Este comando, inteiro, e leia a saída.** Não rode os portões soltos e não
+presuma nenhum: reportar portão que você não rodou é a falha mais séria deste
+papel, e o script existe exatamente porque ela já aconteceu.
 
 ## A decisão
 
