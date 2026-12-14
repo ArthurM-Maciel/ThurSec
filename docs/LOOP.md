@@ -1,0 +1,71 @@
+# O loop de construção
+
+Uma **rodada** = uma issue, do começo ao fim, por cinco papéis em sequência.
+Nunca duas issues na mesma rodada.
+
+## Loop interno — por issue
+
+| # | Papel | Recebe | Entrega |
+| --- | --- | --- | --- |
+| 1 | **Escopo** | A issue + a carta | Spec com critério de aceite e **qual fixture prova**. Contesta a issue se ela briga com a carta. |
+| 2 | **Construtor** | A spec | Código + testes + fixture, offline. Não inventa escopo além da spec. |
+| 3 | **Adversário** | O diff, sem a spec | Tentativa de derrubar: falso positivo, bypass do scope gate, entrada que quebra. |
+| 4 | **Revisor** | Diff + carta + CLAUDE.md | Parecer: deriva de escopo, qualidade, regras do projeto. |
+| 5 | **Integrador** | Tudo acima | Merge ou PR, CHANGELOG, fecha a issue, atualiza o corpus. |
+
+O **Adversário recebe o diff sem a spec de propósito.** Se ele ler o critério de
+aceite, vai confirmá-lo. O trabalho dele é tentar provar que o achado é mentira,
+não conferir se o autor cumpriu o combinado.
+
+## Os portões
+
+Todos precisam passar, em ordem. Nenhum é opcional.
+
+```
+ruff check  →  mypy  →  pytest  →  corpus (precisão/revocação)  →  self-scan
+```
+
+O **self-scan** é o ThurSec rodando contra o próprio repo
+(`thursec run . -c deps_secrets,config_audit`). Ferramenta de segurança que não
+se audita não tem autoridade para auditar os outros.
+
+## Regra de integração
+
+- **Todos os portões verdes e o Adversário sem achado aberto** → o Integrador
+  mescla na `main` sozinho. O Arthur audita depois, pelo CHANGELOG.
+- **Qualquer portão vermelho, ou achado do Adversário em aberto** → abre PR,
+  escreve o porquê, **para**. Não tenta de novo na mesma rodada.
+
+## Nunca automático
+
+Estas cinco coisas param a rodada e esperam o Arthur, sempre:
+
+1. **Baixar ou remover um portão.** Um limiar que não passa é a issue falhando,
+   nunca o limiar estando errado. Mexer em `ruff.toml`, no limiar do corpus ou
+   em `@pytest.mark.skip` para passar no CI é a falha mais grave possível aqui.
+2. **Chamar AWS, Supabase de produção, Cognito ou SES de verdade.** Fixture
+   gravada, sempre. A validação ao vivo é do Arthur.
+3. **Emendar a carta.** Só o Curador propõe; só o Arthur decide.
+4. **Publicar release ou mexer em versão.**
+5. **Qualquer segredo**, em qualquer forma.
+
+## Loop externo — semanal, um agente só
+
+O **Curador** roda uma vez por semana, não escreve código, e lê:
+
+- `docs/DOGFOOD.md` — o que o Arthur tentou e não serviu
+- os números do corpus ao longo da semana
+- os PRs e merges da semana
+
+E entrega: **o backlog reordenado**, issues novas a partir do diário de uso, e no
+máximo uma proposta de emenda à carta.
+
+É aqui que mora o auto-melhoramento real. O loop interno melhora o código; o loop
+externo melhora **a fila** — que é o que de fato decide se isso vira produto ou
+vira mais código que ninguém usa.
+
+## Orçamento
+
+Uma issue por rodada, uma rodada por noite. Se a fila estiver vazia, o loop
+**não inventa trabalho** — ele para e avisa. Fila vazia é sinal para o Curador,
+não convite para o Construtor.
