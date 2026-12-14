@@ -66,6 +66,21 @@ máximo uma proposta de emenda à carta.
 externo melhora **a fila** — que é o que de fato decide se isso vira produto ou
 vira mais código que ninguém usa.
 
+## Papéis fora da rodada
+
+Dois papéis não entram na sequência de cinco, porque o trabalho deles não cabe
+em "uma issue, um diff":
+
+- **`thursec-laboratorio`** — fabrica alvos falsos e mede todo módulo contra
+  eles. Dono da cobertura do corpus, que hoje é de 1 módulo em 19. Entra como
+  Construtor quando a issue é de cobertura, e o resto da rodada segue igual.
+- **`thursec-ui`** — cuida do relatório HTML e da TUI. Regra própria: toda
+  mudança regenera `docs/exemplos/relatorio.html` e commita, porque quem avalia
+  UI é um par de olhos, não um teste.
+
+Os dois continuam passando pelo Adversário, pelo Revisor e pelos portões. Não
+há atalho.
+
 ## Orçamento
 
 Uma issue por rodada, uma rodada por noite. Se a fila estiver vazia, o loop
