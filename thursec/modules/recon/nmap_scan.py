@@ -231,7 +231,7 @@ class NmapScan(Module):
 
     # --- finding construction ---------------------------------------------
     def _findings_for_hosts(
-        self, ctx: RunContext, target: str, hosts: list["_Host"]
+        self, ctx: RunContext, target: str, hosts: list[_Host]
     ) -> list[Finding]:
         up = [h for h in hosts if h.state == "up"]
         open_ports = [(h, p) for h in up for p in h.ports if p.state == "open"]
@@ -283,7 +283,7 @@ class NmapScan(Module):
             findings.append(self._port_finding(ctx, host, port))
         return findings
 
-    def _port_finding(self, ctx: RunContext, host: "_Host", port: "_Port") -> Finding:
+    def _port_finding(self, ctx: RunContext, host: _Host, port: _Port) -> Finding:
         svc_desc = " ".join(
             part for part in (port.product, port.version) if part
         ).strip()
@@ -394,7 +394,7 @@ def _safe_scripts(value: object) -> list[str]:
 
 # --- XML parsing -----------------------------------------------------------
 class _Port:
-    __slots__ = ("port", "protocol", "state", "service", "product", "version")
+    __slots__ = ("port", "product", "protocol", "service", "state", "version")
 
     def __init__(
         self,
@@ -414,7 +414,7 @@ class _Port:
 
 
 class _Host:
-    __slots__ = ("address", "state", "ports")
+    __slots__ = ("address", "ports", "state")
 
     def __init__(self, address: str, state: str, ports: list[_Port]) -> None:
         self.address = address
@@ -469,7 +469,7 @@ def _parse_xml(xml_text: str) -> list[_Host]:
 
 
 # --- small helpers ---------------------------------------------------------
-def _evidence_line(host: "_Host", port: "_Port") -> str:
+def _evidence_line(host: _Host, port: _Port) -> str:
     svc = " ".join(p for p in (port.service, port.product, port.version) if p)
     return f"{host.address}  {port.port}/{port.protocol}  {port.state}  {svc}".strip()
 

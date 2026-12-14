@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import socket
 import ssl
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from ... import __version__
 from ...core.context import RunContext, coerce_bool
@@ -309,9 +309,9 @@ class TlsHeadersAudit(Module):
                 )
             ]
         expires = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(
-            tzinfo=timezone.utc
+            tzinfo=UTC
         )
-        days = (expires - datetime.now(timezone.utc)).days
+        days = (expires - datetime.now(UTC)).days
         if days < 0:
             sev = Severity.CRITICAL
             title = L("Certificado TLS expirado", "TLS certificate is expired")
@@ -438,9 +438,11 @@ def _tls_info(
     host: str, port: int, verify: bool = True, check_hostname: bool = True
 ) -> tuple[dict, str | None]:
     ctx = tls_context(verify, check_hostname)
-    with socket.create_connection((host, port), timeout=10) as sock:
-        with ctx.wrap_socket(sock, server_hostname=host) as ssock:
-            return ssock.getpeercert() or {}, ssock.version()
+    with (
+        socket.create_connection((host, port), timeout=10) as sock,
+        ctx.wrap_socket(sock, server_hostname=host) as ssock,
+    ):
+        return ssock.getpeercert() or {}, ssock.version()
 
 
 def _fetch_headers(
@@ -454,6 +456,6 @@ def _fetch_headers(
     try:
         conn.request("HEAD", "/", headers={"User-Agent": _USER_AGENT})
         resp = conn.getresponse()
-        return {k: v for k, v in resp.getheaders()}
+        return dict(resp.getheaders())
     finally:
         conn.close()

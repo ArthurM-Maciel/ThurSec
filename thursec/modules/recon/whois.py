@@ -17,14 +17,14 @@ from __future__ import annotations
 import asyncio
 import json
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from ... import __version__
 from ...core.context import RunContext
 from ...core.finding import Finding, Severity
 from ...core.i18n import L, Lf
-from ...core.target import looks_like_local_path
 from ...core.module import Category, Intensity, Module
+from ...core.target import looks_like_local_path
 
 _RDAP_URL = "https://rdap.org/domain/{domain}"
 _USER_AGENT = f"ThurSec/{__version__}"
@@ -146,7 +146,7 @@ class WhoisRdap(Module):
         expiry_raw = info["events"].get("expiration")
         expiry_dt = _parse_date(expiry_raw) if expiry_raw else None
         if expiry_dt is not None:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             days_left = (expiry_dt - now).total_seconds() / 86400
             if days_left < 0:
                 findings.append(
@@ -333,5 +333,5 @@ def _parse_date(value: str) -> datetime | None:
     except ValueError:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)

@@ -22,12 +22,12 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Iterable
 
-from .i18n import L, Lf
+from .i18n import Lf
 from .target import split_authority
 
 
@@ -56,7 +56,7 @@ class Scope:
 
     # --- loading -----------------------------------------------------------
     @classmethod
-    def from_file(cls, path: str | Path) -> "Scope":
+    def from_file(cls, path: str | Path) -> Scope:
         import yaml  # local import keeps PyYAML optional until scope is used
 
         p = Path(path)
@@ -93,10 +93,7 @@ class Scope:
     def contains(self, target: str) -> bool:
         """True if ``target`` (host, ip, or url host) is in scope."""
         host = _host_of(target)
-        for entry in self.targets:
-            if _match(host, entry):
-                return True
-        return False
+        return any(_match(host, entry) for entry in self.targets)
 
     def enforce(self, target: str) -> None:
         """Raise ScopeError unless ``target`` is authorized and scope is valid."""
@@ -178,7 +175,11 @@ def _match(host: str, entry: str) -> bool:
             alvo = ipaddress.ip_network(host, strict=False)
         except ValueError:
             return False  # host não é IP nem faixa, entrada é rede => sem match
-        return alvo.version == net.version and alvo.subnet_of(net)
+        if alvo.version != net.version:
+            return False
+        # Garantido pela linha acima que as duas são da mesma versão; o mypy não
+        # consegue estreitar a união a partir do atributo ``.version``.
+        return alvo.subnet_of(net)  # type: ignore[arg-type]
     # hostname glob (case-insensitive). Unlike fnmatch, '*' matches a single
     # label only (it does not cross '.'), so '*.lab.example' authorizes
     # 'a.lab.example' but NOT 'deep.sub.lab.example' — a deliberately tight

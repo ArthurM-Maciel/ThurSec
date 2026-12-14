@@ -9,8 +9,8 @@ the ethical gates (recorded authorization + recipient allowlist) it enforces.
 from __future__ import annotations
 
 from .campaign import (
-    AllowlistError,
     Allowlist,
+    AllowlistError,
     Authorization,
     AuthorizationError,
     AwarenessError,
@@ -23,15 +23,15 @@ from .campaign import (
 )
 
 __all__ = [
-    "AwarenessError",
-    "AuthorizationError",
+    "Allowlist",
     "AllowlistError",
     "Authorization",
-    "Allowlist",
+    "AuthorizationError",
+    "AwarenessError",
     "Campaign",
     "RecipientToken",
     "build_tracking_url",
-    "render_landing_page",
     "render_email_template",
+    "render_landing_page",
     "tally_clicks",
 ]

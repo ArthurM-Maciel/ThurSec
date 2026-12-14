@@ -1,0 +1,19 @@
+name: segredo-aws-env
+origin: >-
+  Formato real de um .env de aplicação, que é a forma em que a maioria dos
+  vazamentos de AWS acontece: sem aspas, chave e segredo em linhas vizinhas.
+  Os valores são gerados em tempo de teste (ver materialize abaixo) — um
+  literal com forma de credencial não entra no repositório, porque o Secret
+  Scanning do GitHub recusa o push, e com razão.
+modules: [deps_secrets.secret_scan]
+# O arquivo guarda o token; o valor nasce na execução.
+materialize:
+  __CHAVE_AWS__: aws_access_key_id
+  __SEGREDO_AWS__: aws_secret_access_key
+expect:
+  - module: deps_secrets.secret_scan
+    title_matches: "AWS Access Key ID"
+    severity_at_least: HIGH
+  - module: deps_secrets.secret_scan
+    title_matches: "AWS Secret Access Key"
+    severity_at_least: CRITICAL

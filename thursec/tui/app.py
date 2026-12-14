@@ -14,10 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from rich.text import Text
-from textual.coordinate import Coordinate
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.coordinate import Coordinate
 from textual.widgets import (
     Button,
     DataTable,
@@ -104,8 +104,8 @@ class SeverityTally:
     counts: dict[Severity, int]
 
     @classmethod
-    def from_findings(cls, findings: list[Finding]) -> "SeverityTally":
-        counts = {s: 0 for s in reversed(Severity)}  # CRITICAL -> INFO
+    def from_findings(cls, findings: list[Finding]) -> SeverityTally:
+        counts = dict.fromkeys(reversed(Severity), 0)  # CRITICAL -> INFO
         for f in findings:
             counts[f.severity] += 1
         return cls(counts)

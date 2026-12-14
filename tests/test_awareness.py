@@ -15,9 +15,9 @@ import pytest
 
 from thursec.awareness import (
     Allowlist,
+    AllowlistError,
     Authorization,
     AuthorizationError,
-    AllowlistError,
     Campaign,
     build_tracking_url,
     render_email_template,

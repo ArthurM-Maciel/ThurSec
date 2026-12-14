@@ -1,0 +1,9 @@
+name: falso-positivo-placeholders
+origin: >-
+  Um README e um .env.example como os que existem em quase todo repositório.
+  Nada aqui é segredo — e é exatamente por isso que o caso importa: pela carta,
+  ruído é pior que ausência, e este é o artefato que mais produz ruído na prática.
+modules: [deps_secrets.secret_scan]
+# Nenhum achado acima de INFO é aceitável aqui. Qualquer um conta como falso
+# positivo e derruba a precisão do corpus inteiro.
+expect: []

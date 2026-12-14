@@ -161,7 +161,11 @@ def cert_verification_finding(
     só o defeito do alvo, igual para todos, e por isso colapsável.
     """
     code = getattr(error, "verify_code", None)
-    sev, title_pt, title_en, rec_pt, rec_en = _VERIFY_FAILURES.get(code, _VERIFY_FALLBACK)
+    # ``verify_code`` vem de getattr e nem todo erro de TLS o traz como inteiro;
+    # o que não for int cai no fallback, que é HIGH — nunca num código ausente
+    # virando chave de dicionário.
+    entrada = _VERIFY_FAILURES.get(code, _VERIFY_FALLBACK) if isinstance(code, int) else _VERIFY_FALLBACK
+    sev, title_pt, title_en, rec_pt, rec_en = entrada
     detail = getattr(error, "verify_message", None) or str(error)
 
     if insecure:

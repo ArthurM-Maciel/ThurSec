@@ -82,6 +82,6 @@ class Module(abc.ABC):
         return self.intensity in (Intensity.ACTIVE, Intensity.INTRUSIVE)
 
     @abc.abstractmethod
-    async def run(self, ctx: "RunContext") -> list[Finding]:
+    async def run(self, ctx: RunContext) -> list[Finding]:
         """Do the work and return findings. Raise on unrecoverable error."""
         raise NotImplementedError

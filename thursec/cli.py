@@ -15,14 +15,14 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .core.engine import Engine, Registry
-from .core.i18n import L, Lf, SUPPORTED_LANGS, init_lang_from_env, set_lang
-from .core.module import Category, Intensity, Module
 from .core.dashboard import render_dashboard
+from .core.engine import Engine, Registry
+from .core.i18n import SUPPORTED_LANGS, L, Lf, init_lang_from_env, set_lang
+from .core.module import Category, Intensity, Module
 from .core.report import Report, collapse_changes, collapse_rows
 from .core.scope import Scope, ScopeError
-from .core.target import coerce_port
 from .core.store import FindingStore, StoreError
+from .core.target import coerce_port
 
 _BANNER_ART = r"""
   _____ _                 ____

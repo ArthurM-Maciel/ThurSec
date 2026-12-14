@@ -21,8 +21,8 @@ from pathlib import Path
 from ...core.context import RunContext
 from ...core.finding import Finding, Severity
 from ...core.i18n import L, Lf
-from ...core.paths import is_excluded, parse_excludes
 from ...core.module import Category, Intensity, Module
+from ...core.paths import is_excluded, parse_excludes
 
 # Skip anything bigger than this — real config lives in modest text files, and
 # reading multi-megabyte blobs just wastes time.

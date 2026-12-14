@@ -30,12 +30,12 @@ whole module is unit-testable without ever generating real traffic.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections import deque
 from urllib.parse import urlparse
 
 from ... import __version__
 from ...core.context import RunContext, coerce_timeout
-
 from ...core.finding import Finding, Severity
 from ...core.i18n import L, Lf
 from ...core.module import Category, Intensity, Module
@@ -292,7 +292,7 @@ class LoadTest(Module):
         rps: int,
         duration: int,
         timeout: float,
-    ) -> "_Stats":
+    ) -> _Stats:
         """Drive GET requests at ~``rps`` for ``duration`` seconds.
 
         Requests are launched on a fixed schedule (one every ``1/rps`` seconds)
@@ -353,10 +353,10 @@ class LoadTest(Module):
             next_launch += interval
             sleep_for = next_launch - loop.time()
             if sleep_for > 0:
-                try:
+                # Dormir o intervalo inteiro é o caso normal; o wait_for só
+                # encurta o sono quando o aborto chega antes dele.
+                with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(abort.wait(), timeout=sleep_for)
-                except asyncio.TimeoutError:
-                    pass  # normal: slept the full interval without aborting
 
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -365,7 +365,7 @@ class LoadTest(Module):
 
     # --- findings ----------------------------------------------------------
     def _report(
-        self, ctx: RunContext, stats: "_Stats", rps: int, duration: int
+        self, ctx: RunContext, stats: _Stats, rps: int, duration: int
     ) -> list[Finding]:
         if stats.total == 0:
             return [
@@ -560,13 +560,13 @@ class LoadTest(Module):
 # --- internal state --------------------------------------------------------
 class _Stats:
     __slots__ = (
-        "total",
-        "successes",
+        "abort_error_rate",
+        "aborted",
+        "elapsed",
         "errors",
         "latencies",
-        "aborted",
-        "abort_error_rate",
-        "elapsed",
+        "successes",
+        "total",
     )
 
     def __init__(self) -> None:

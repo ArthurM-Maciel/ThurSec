@@ -19,8 +19,8 @@ from ... import __version__
 from ...core.context import RunContext
 from ...core.finding import Finding, Severity
 from ...core.i18n import L, Lf
-from ...core.target import looks_like_local_path
 from ...core.module import Category, Intensity, Module
+from ...core.target import looks_like_local_path
 
 _DOH_URL = "https://cloudflare-dns.com/dns-query"
 _ACCEPT = "application/dns-json"

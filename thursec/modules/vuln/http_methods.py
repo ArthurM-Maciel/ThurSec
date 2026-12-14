@@ -429,7 +429,7 @@ class HttpMethods(Module):
             resp = conn.getresponse()
             # Drain the (usually empty) body so the connection closes cleanly.
             resp.read()
-            return resp.status, {k: v for k, v in resp.getheaders()}
+            return resp.status, dict(resp.getheaders())
         finally:
             conn.close()
 

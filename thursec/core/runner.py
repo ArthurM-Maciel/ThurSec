@@ -75,7 +75,7 @@ class CommandRunner:
                 proc.communicate(input_text.encode() if input_text else None),
                 timeout=timeout,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             proc.kill()
             await proc.wait()
             return CommandResult(args, returncode=-1, stdout="", stderr="", timed_out=True)

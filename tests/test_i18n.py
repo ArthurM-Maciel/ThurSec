@@ -2,7 +2,6 @@
 
 import pytest
 
-from thursec.core import i18n
 from thursec.core.i18n import (
     DEFAULT_LANG,
     L,

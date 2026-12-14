@@ -406,9 +406,7 @@ def _match_covers_version(match: dict, version: str) -> bool | None:
             return False
         if isinstance(end_incl, str) and end_incl and target > _version_key(end_incl):
             return False
-        if isinstance(end_excl, str) and end_excl and target >= _version_key(end_excl):
-            return False
-        return True
+        return not (isinstance(end_excl, str) and end_excl and target >= _version_key(end_excl))
 
     exact = _cpe_version(match)
     if exact:

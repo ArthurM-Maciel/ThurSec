@@ -200,9 +200,6 @@ async def test_passes_target_and_extra_args():
 # --- argument-injection hardening -----------------------------------------
 import pytest
 
-from thursec.core.context import RunContext
-from thursec.modules.vuln.nuclei import NucleiScan
-
 
 class _RecordingRunner:
     """Fake runner that records whether it was ever called."""

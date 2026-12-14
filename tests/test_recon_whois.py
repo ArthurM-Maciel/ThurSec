@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -93,7 +93,7 @@ async def test_run_emits_info_summary(monkeypatch):
 
 
 async def test_run_flags_expires_soon(monkeypatch):
-    soon = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+    soon = (datetime.now(UTC) + timedelta(days=10)).isoformat()
     monkeypatch.setattr(
         WhoisRdap,
         "fetch",
@@ -107,7 +107,7 @@ async def test_run_flags_expires_soon(monkeypatch):
 
 
 async def test_run_flags_expired_as_high(monkeypatch):
-    past = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+    past = (datetime.now(UTC) - timedelta(days=5)).isoformat()
     monkeypatch.setattr(
         WhoisRdap,
         "fetch",

@@ -86,7 +86,7 @@ class Authorization:
             )
 
     @classmethod
-    def create(cls, authorized_by: str | None, authorized_on: str | date | None) -> "Authorization":
+    def create(cls, authorized_by: str | None, authorized_on: str | date | None) -> Authorization:
         """Build an :class:`Authorization`, parsing an ISO date string if given."""
         if authorized_by is None or not str(authorized_by).strip():
             raise AuthorizationError(
@@ -149,7 +149,7 @@ class Allowlist:
             )
 
     @classmethod
-    def from_entries(cls, entries) -> "Allowlist":
+    def from_entries(cls, entries) -> Allowlist:
         """Split an iterable of entries into e-mail and domain allowlists."""
         if entries is None:
             raise AllowlistError(
@@ -366,7 +366,7 @@ def render_landing_page(
     auth_line = ""
     if by and on:
         auth_line = (
-            f'<p class="auth">'
+            '<p class="auth">'
             + Lf(
                 "Exercício de conscientização autorizado · aprovado por "
                 "<strong>{by}</strong> em <strong>{on}</strong>.",

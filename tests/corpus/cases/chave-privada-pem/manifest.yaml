@@ -1,0 +1,10 @@
+name: chave-privada-pem
+origin: >-
+  Envelope PEM com o cabeçalho real que o detector procura; o corpo é texto
+  inventado e não é material criptográfico. O detector casa o cabeçalho, que é
+  o que importa para este caso.
+modules: [deps_secrets.secret_scan]
+expect:
+  - module: deps_secrets.secret_scan
+    title_matches: "Private Key"
+    severity_at_least: CRITICAL

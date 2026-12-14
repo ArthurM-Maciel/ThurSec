@@ -19,8 +19,8 @@ from pathlib import Path
 from ...core.context import RunContext
 from ...core.finding import Finding, Severity
 from ...core.i18n import L, Lf
-from ...core.paths import is_excluded, parse_excludes
 from ...core.module import Category, Intensity, Module
+from ...core.paths import is_excluded, parse_excludes
 
 # Directories we never descend into: VCS metadata, vendored deps, build output,
 # virtualenvs, caches. Scanning them is slow and all noise.
@@ -118,6 +118,48 @@ _RULES: list[tuple[str, re.Pattern[str], Severity]] = [
 # ``password = "changeme-in-production"``.
 _MIN_ENTROPY_BITS = 3.5
 _GENERIC_RULE_NAME = "Generic high-entropy secret"
+
+# A entropia sozinha não basta, e o corpus provou: ``REPLACE_ME_BEFORE_DEPLOY``
+# tem 24 caracteres e 13 símbolos distintos, então passa folgado dos 3.5 bits e
+# era reportado como HIGH num ``.env.example`` — o arquivo mais comum que existe
+# num repositório. Um placeholder não se denuncia pela *forma*, e sim pelo
+# *texto*: ele literalmente pede para ser trocado.
+#
+# Isto vale só para a regra genérica. As regras de formato (AWS, GitHub, Slack)
+# identificam a credencial pela estrutura e seguem valendo por si.
+_PLACEHOLDER_SHAPE = re.compile(r"^(?:<.*>|\$\{.*\}|\{\{.*\}\}|%[A-Za-z_]+%)$")
+_PLACEHOLDER_WORDS = re.compile(
+    r"(?i)(?:\breplace\b|\bchange[_\-]?me\b|\bplaceholder\b|\bexample\b|"
+    r"\bsample\b|\bdummy\b|\bfake\b|\btodo\b|\bfixme\b|\bx{3,}\b|"
+    r"\byour[_\-]|\bmy[_\-]secret\b|\binsert[_\-]|"
+    r"\btroque\b|\bpreencha\b|\bseu[_\-]|\bsua[_\-]|\baqui\b)"
+)
+
+
+# A AWS publica credenciais de exemplo na própria documentação, e todas terminam
+# em EXAMPLE/EXAMPLEKEY — é a convenção dela. Elas não autenticam em conta
+# nenhuma, então marcá-las não é achado: é ruído em todo repositório que
+# documenta AWS. Foi o próprio self-scan do ThurSec que expôs isto, marcando o
+# exemplo dentro do docstring deste arquivo.
+#
+# A chance de uma chave real de 16 caracteres terminar exatamente em "EXAMPLE"
+# é de (1/36)^7, ou uma em 78 bilhões.
+_EXEMPLO_DOCUMENTADO = re.compile(r"(?i)example(?:key)?$")
+
+
+def _is_known_example(value: str) -> bool:
+    """Credencial publicada em documentação não é credencial vazada."""
+    return bool(_EXEMPLO_DOCUMENTADO.search(value.strip()))
+
+
+def _is_placeholder(value: str) -> bool:
+    """Um valor que pede para ser substituído não é um segredo vazado.
+
+    Pela carta do projeto, ruído é pior que ausência: um achado falso num
+    ``.env.example`` ensina o operador a ignorar o módulo inteiro.
+    """
+    v = value.strip()
+    return bool(_PLACEHOLDER_SHAPE.match(v) or _PLACEHOLDER_WORDS.search(v))
 
 
 class SecretScan(Module):
@@ -238,7 +280,13 @@ def _scan_file(path: Path):
             if not m:
                 continue
             value = m.group(m.lastindex) if m.lastindex else m.group(0)
-            if name == _GENERIC_RULE_NAME and _entropy(value) < _MIN_ENTROPY_BITS:
+            if name == _GENERIC_RULE_NAME and (
+                _entropy(value) < _MIN_ENTROPY_BITS or _is_placeholder(value)
+            ):
+                continue
+            # Vale para toda regra, inclusive as de formato: o que identifica
+            # uma chave de exemplo da AWS é justamente o formato válido.
+            if _is_known_example(value):
                 continue
             yield lineno, line, name, value, sev
 

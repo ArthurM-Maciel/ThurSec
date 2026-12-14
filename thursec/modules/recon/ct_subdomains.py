@@ -23,8 +23,8 @@ from ... import __version__
 from ...core.context import RunContext, coerce_timeout
 from ...core.finding import Finding, Severity
 from ...core.i18n import L, Lf
-from ...core.target import looks_like_local_path
 from ...core.module import Category, Intensity, Module
+from ...core.target import looks_like_local_path
 
 _CRT_SH_URL = "https://crt.sh/?q=%25.{domain}&output=json"
 # Fonte alternativa quando o crt.sh falha. Também lê logs públicos de CT,
@@ -322,8 +322,7 @@ def _extract_subdomains(entries: object, domain: str) -> list[str]:
 
         for line in names:
             name = line.strip().lower().rstrip(".")
-            if name.startswith("*."):
-                name = name[2:]
+            name = name.removeprefix("*.")
             if not name:
                 continue
             if name == domain or name.endswith(suffix):

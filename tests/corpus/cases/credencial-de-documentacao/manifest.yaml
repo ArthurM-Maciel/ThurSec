@@ -1,0 +1,9 @@
+name: credencial-de-documentacao
+origin: >-
+  As credenciais de exemplo publicadas pela AWS na documentação dela. Têm
+  formato válido e não autenticam em conta nenhuma. Caso descoberto pelo
+  self-scan do próprio ThurSec, que marcava o exemplo dentro do docstring do
+  secret_scan — ou seja, a ferramenta acusando a própria documentação.
+modules: [deps_secrets.secret_scan]
+# Formato de chave da AWS, e mesmo assim nada aqui é achado.
+expect: []

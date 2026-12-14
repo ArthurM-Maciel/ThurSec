@@ -50,8 +50,8 @@ __all__ = [
     "L",
     "Lf",
     "get_lang",
-    "set_lang",
     "init_lang_from_env",
+    "set_lang",
 ]
 
 DEFAULT_LANG = "pt"

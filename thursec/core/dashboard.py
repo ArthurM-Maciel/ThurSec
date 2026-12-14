@@ -19,7 +19,7 @@ consistent visual language across deliverables.
 from __future__ import annotations
 
 import html
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from .finding import Severity
@@ -82,7 +82,7 @@ def _also_seen(finding: dict[str, Any]) -> str:
 
 
 def _counts_by_severity(findings: list[dict[str, Any]]) -> dict[str, int]:
-    counts = {name: 0 for name in _SEV_ORDER}
+    counts = dict.fromkeys(_SEV_ORDER, 0)
     for f in findings:
         name = str(f.get("severity", "")).upper()
         if name in counts:
@@ -368,7 +368,7 @@ def render_dashboard(store: FindingStore, target: str | None = None) -> str:
     rather than raising.
     """
     resolved_target = _resolve_target(store, target)
-    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    generated = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
     if resolved_target is None:
         return _page(

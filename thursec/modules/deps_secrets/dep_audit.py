@@ -282,7 +282,7 @@ class DepAudit(Module):
 
         audited = 0
         vulnerable = 0
-        for (rel, name, version, _eco), vulns in zip(alvos, resultados):
+        for (rel, name, version, _eco), vulns in zip(alvos, resultados, strict=False):
             audited += 1
             if isinstance(vulns, BaseException):
                 findings.append(

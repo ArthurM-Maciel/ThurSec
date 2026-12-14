@@ -14,7 +14,7 @@ dependencies = [
 tui = ["textual>=0.60", "rich>=13.0"]
 # dev pulls in the tui extra so the full test suite (which imports the TUI)
 # collects and runs with a single `pip install -e ".[dev]"`.
-dev = ["thursec[tui]", "pytest>=8.0", "pytest-asyncio>=0.23"]
+dev = ["thursec[tui]", "pytest>=8.0", "pytest-asyncio>=0.23", "ruff>=0.14", "mypy>=1.18"]
 
 [project.scripts]
 thursec = "thursec.cli:main"
@@ -34,3 +34,38 @@ packages = ["thursec"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+
+
+# --- Portões de qualidade -------------------------------------------------
+# Ver docs/LOOP.md: estes limiares SÓ SOBEM. Afrouxar um para fazer o CI passar
+# é a mudança falhando, não o limiar estando errado — e para a rodada.
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "C4", "RET", "SIM", "B"]
+ignore = [
+    # Comprimento de linha: os textos de achado são bilíngues (pt/en lado a
+    # lado) e quebrar frase de usuário para caber em coluna piora a leitura.
+    # Formatação consistente é assunto do `ruff format`, não deste portão.
+    "E501",
+    # `class Category(str, Enum)`: o UP042 pede StrEnum, mas a troca muda o que
+    # `str(Category.RECON)` devolve, e isso atravessa relatório, store e TUI.
+    # Migração é issue própria, com corpus verde do outro lado — não um
+    # autofix de lint.
+    "UP042",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Os testes importam depois de um importorskip/monkeypatch deliberado (E402) e
+# usam idiomas de teste que o linter lê como cheiro em código de produção.
+"tests/**" = ["E402", "B008", "B023", "C408"]
+
+[tool.mypy]
+# O portão cobre o núcleo, onde moram as garantias (escopo, achado, engine).
+# Ampliar para `thursec/modules` é ratchet do loop: uma issue por vez, e a
+# lista de exceções NÃO existe de propósito — sem ela não há onde esconder.
+files = ["thursec/core"]
+python_version = "3.11"
+ignore_missing_imports = true

@@ -10,9 +10,9 @@ from __future__ import annotations
 import html
 import json
 from collections import Counter
-from typing import Any
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any
 
 from .finding import Finding, Severity
 from .i18n import L, Lf
@@ -131,7 +131,7 @@ def _tally(findings: list[Finding]) -> dict[str, int]:
 class Report:
     engagement: str = "ad-hoc"
     findings: list[Finding] = field(default_factory=list)
-    generated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    generated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def add(self, findings: list[Finding]) -> None:
         """Acrescentar achados, deduplicando por fingerprint — como sempre.

@@ -1,11 +1,17 @@
 import pytest
 
+from tests.support.credenciais import chave_aws, segredo_aws
 from thursec.core.context import RunContext
 from thursec.core.finding import Severity
 from thursec.core.i18n import get_lang, set_lang
 from thursec.modules.deps_secrets.secret_scan import SecretScan
 
-FAKE_AWS_KEY = "AKIAIOSFODNN7EXAMPLE"
+# Geradas, não guardadas: um literal com forma de credencial num repositório
+# público é recusado pelo Secret Scanning do GitHub — e a recusa está certa.
+# Ver tests/support/credenciais.py. Também não se usa aqui a credencial de
+# exemplo da documentação da AWS, que o scanner ignora de propósito: usá-la
+# faria estes testes medirem a exceção em vez do vazamento.
+FAKE_AWS_KEY = chave_aws()
 
 
 @pytest.fixture(autouse=True)
@@ -97,7 +103,8 @@ async def test_missing_target_is_graceful(tmp_path):
 
 
 # --- AWS Secret Access Key: as formas reais de vazamento -------------------
-FAKE_AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+# Gerado, pelo mesmo motivo de FAKE_AWS_KEY acima.
+FAKE_AWS_SECRET = segredo_aws()
 
 
 @pytest.mark.parametrize(

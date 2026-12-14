@@ -7,14 +7,14 @@ conectividade — e a continuação opt-in da auditoria sobre TLS não verificad
 """
 
 import ssl
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from thursec.core import tls as core_tls
 from thursec.core.context import RunContext
 from thursec.core.finding import Severity
 from thursec.core.i18n import get_lang, set_lang
-from thursec.core import tls as core_tls
 from thursec.modules.config_audit import tls_headers as mod
 from thursec.modules.config_audit.tls_headers import TlsHeadersAudit
 
@@ -35,7 +35,7 @@ def _ctx(target="https://example.com", **options):
 
 
 def _cert(days_valid=365):
-    expires = datetime.now(timezone.utc) + timedelta(days=days_valid)
+    expires = datetime.now(UTC) + timedelta(days=days_valid)
     return {"notAfter": expires.strftime("%b %d %H:%M:%S %Y GMT")}
 
 

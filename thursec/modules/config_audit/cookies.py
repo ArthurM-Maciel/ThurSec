@@ -223,7 +223,7 @@ class CookieAudit(Module):
 
     # --- checks ------------------------------------------------------------
     def _check_cookie(
-        self, ctx: RunContext, name: str, flags: "_CookieFlags", is_https: bool
+        self, ctx: RunContext, name: str, flags: _CookieFlags, is_https: bool
     ) -> list[Finding]:
         """Emit findings for one cookie's missing/weak flags.
 
@@ -391,7 +391,7 @@ class CookieAudit(Module):
 class _CookieFlags:
     """The three audited attributes of one cookie (value never retained)."""
 
-    __slots__ = ("secure", "httponly", "samesite")
+    __slots__ = ("httponly", "samesite", "secure")
 
     def __init__(self) -> None:
         self.secure: bool = False

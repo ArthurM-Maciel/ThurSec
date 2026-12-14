@@ -117,6 +117,8 @@ class RunContext:
             module=module,
             target=self.target,
             title=title,
-            severity=severity,
+            # Normalizada aqui, na fronteira: ``Finding`` declara ``Severity`` e
+            # é este o ponto onde a entrada solta ("high", 3) de fato entra.
+            severity=Severity.parse(severity),
             **kwargs,
         )

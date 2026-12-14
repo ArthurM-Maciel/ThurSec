@@ -37,7 +37,7 @@ class Registry:
     def get(self, module_id: str) -> Module | None:
         return self._modules.get(module_id)
 
-    def discover(self, package: str = "thursec.modules") -> "Registry":
+    def discover(self, package: str = "thursec.modules") -> Registry:
         pkg = importlib.import_module(package)
         for info in pkgutil.walk_packages(pkg.__path__, prefix=pkg.__name__ + "."):
             module = importlib.import_module(info.name)

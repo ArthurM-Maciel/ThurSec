@@ -20,20 +20,19 @@ the rest of ThurSec, so it is safe to use anywhere (no circular imports).
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import ipaddress
 import re
+from pathlib import Path
 from urllib.parse import urlparse
 
 __all__ = [
     "TargetError",
     "coerce_port",
     "is_network_target",
-    "split_authority",
     "looks_like_cidr",
     "looks_like_local_path",
     "parse_endpoint",
+    "split_authority",
     "validate_target",
 ]
 
@@ -240,8 +239,10 @@ def coerce_port(value: object) -> int | None:
     """
     if isinstance(value, bool):
         return None
+    if not isinstance(value, (str, bytes, int, float)):
+        return None
     try:
-        port = int(value)  # type: ignore[arg-type]
+        port = int(value)
     except (TypeError, ValueError):
         return None
     return port if 0 < port <= 65535 else None
