@@ -17,6 +17,7 @@ from typing import Any
 from . import __version__
 from .core.dashboard import render_dashboard
 from .core.engine import Engine, Registry
+from .core.finding import Finding, Severity
 from .core.i18n import SUPPORTED_LANGS, L, Lf, init_lang_from_env, set_lang
 from .core.module import Category, Intensity, Module
 from .core.report import Report, collapse_changes, collapse_rows
@@ -127,6 +128,21 @@ def _build_parser() -> argparse.ArgumentParser:
         help=L(
             "Persiste esta execução em um histórico SQLite de findings (opt-in).",
             "Persist this run to a historical SQLite findings store (opt-in).",
+        ),
+    )
+
+    run.add_argument(
+        "--fail-on", dest="fail_on", type=str.lower,
+        choices=[s.name.lower() for s in Severity], metavar="SEVERITY",
+        help=L(
+            "Sai com código 1 se houver achado com severidade >= SEVERITY "
+            "(info, low, medium, high, critical), na mesma contagem do "
+            "'Resumo:'. Padrão: ausente (sai 0 mesmo com achados). Módulo que "
+            "deu erro ou foi pulado NÃO reprova a execução.",
+            "Exit with code 1 if any finding has severity >= SEVERITY (info, "
+            "low, medium, high, critical), counted as in the 'Summary:' line. "
+            "Default: absent (exit 0 even with findings). A module that "
+            "errored or was skipped does NOT fail the run.",
         ),
     )
 
@@ -422,6 +438,14 @@ def _resolve_intrusive_confirmation(
     return options
 
 
+def _exceeds_threshold(findings: list[Finding], threshold: str | None) -> int:
+    """Count findings with severity >= ``threshold`` (0 when no threshold)."""
+    if threshold is None:
+        return 0
+    floor = Severity[threshold.upper()]
+    return sum(1 for f in findings if f.severity >= floor)
+
+
 async def _cmd_run(registry: Registry, args: argparse.Namespace) -> int:
     scope = None
     if args.scope:
@@ -478,6 +502,12 @@ async def _cmd_run(registry: Registry, args: argparse.Namespace) -> int:
         except StoreError as e:
             print(Lf("erro de store: {e}", "store error: {e}", e=e), file=sys.stderr)
             return 2
+
+    failing = _exceeds_threshold(report.collapsed(), args.fail_on)
+    if failing:
+        print(Lf("falhou: {n} achado(s) >= {t}", "failed: {n} finding(s) >= {t}",
+                 n=failing, t=args.fail_on.upper()), file=sys.stderr)
+        return 1
     return 0
 
 
