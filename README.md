@@ -99,6 +99,15 @@ thursec run example.com -m config_audit.tls_headers --scope scope.yaml
 thursec run host.lab.example -c config_audit --scope scope.yaml -o report.html
 ```
 
+`--fail-on {info,low,medium,high,critical}` makes `run` exit 1 when any finding
+(counted as in the `Summary:` line) is at or above that severity; without it the
+exit code is 0 regardless of findings. A module that errored or was skipped does
+not fail the run, and usage/scope/store errors still exit 2.
+
+```bash
+thursec run example.com --fail-on high
+```
+
 A bare `thursec run <target>` (no `-m`/`-c`) runs **passive modules only**, so it
 can never touch an out-of-scope host by accident.
 

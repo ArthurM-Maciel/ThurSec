@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The pipeline could not fail on a serious finding.** `thursec run` always
+  exited 0, even with a CRITICAL on screen, so a CI job or cron could not stop
+  on a HIGH or CRITICAL without parsing the report. `--fail-on SEVERITY` makes
+  it exit 1 when any finding is at or above the threshold; exit 2 stays
+  reserved for usage errors, so a pipeline can tell "found a problem" from "the
+  command is wrong". Absent by default, so existing callers are unaffected.
+  Caveat: a module that errors or is skipped does not fail the run, so a
+  green result means "no findings among the modules that ran".
+
 ### Fixed
 
 - **A bad TLS certificate was reported as if the host were unreachable.** Every
