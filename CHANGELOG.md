@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`thursec run` could not fail a pipeline.** It exited 0 whether the scan
+  found nothing or a critical hole, so wiring it into CI meant parsing the JSON
+  report by hand. `--fail-on SEVERITY` (info, low, medium, high, critical;
+  case-insensitive) now exits 1 when any finding in the summary is at or above
+  that severity, printing `Reprovado: N achado(s) >= SEVERITY`. Without the
+  flag nothing changes. Code 2 stays for usage errors, skipped or errored
+  modules never fail the run, and `-o`/`--store` are written before the exit
+  code is decided.
+
 ### Fixed
 
 - **A bad TLS certificate was reported as if the host were unreachable.** Every

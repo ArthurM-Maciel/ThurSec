@@ -17,6 +17,7 @@ from typing import Any
 from . import __version__
 from .core.dashboard import render_dashboard
 from .core.engine import Engine, Registry
+from .core.finding import Severity
 from .core.i18n import SUPPORTED_LANGS, L, Lf, init_lang_from_env, set_lang
 from .core.module import Category, Intensity, Module
 from .core.report import Report, collapse_changes, collapse_rows
@@ -127,6 +128,21 @@ def _build_parser() -> argparse.ArgumentParser:
         help=L(
             "Persiste esta execução em um histórico SQLite de findings (opt-in).",
             "Persist this run to a historical SQLite findings store (opt-in).",
+        ),
+    )
+    run.add_argument(
+        "--fail-on", dest="fail_on", default=None, metavar="SEVERITY",
+        help=L(
+            "Sai com código 1 se houver achado com severidade >= SEVERITY "
+            "(info, low, medium, high, critical; sem distinguir maiúsculas). "
+            "Conta os achados do resumo (já agrupados). Módulos pulados ou "
+            "com erro não reprovam. Código 2 segue reservado a erro de uso. "
+            "Padrão: desligado (código 0).",
+            "Exit with code 1 if any finding has severity >= SEVERITY "
+            "(info, low, medium, high, critical; case-insensitive). Counts "
+            "the findings in the summary (already collapsed). Skipped or "
+            "errored modules do not fail the run. Code 2 stays reserved for "
+            "usage errors. Default: off (exit code 0).",
         ),
     )
 
@@ -423,6 +439,20 @@ def _resolve_intrusive_confirmation(
 
 
 async def _cmd_run(registry: Registry, args: argparse.Namespace) -> int:
+    threshold: Severity | None = None
+    if args.fail_on is not None:
+        try:
+            threshold = Severity.parse(args.fail_on)
+        except (KeyError, ValueError):
+            print(Lf(
+                "erro: --fail-on {v!r} inválido (use info, low, medium, high "
+                "ou critical)",
+                "error: invalid --fail-on {v!r} (use info, low, medium, high "
+                "or critical)",
+                v=args.fail_on,
+            ), file=sys.stderr)
+            return 2
+
     scope = None
     if args.scope:
         try:
@@ -478,6 +508,14 @@ async def _cmd_run(registry: Registry, args: argparse.Namespace) -> int:
         except StoreError as e:
             print(Lf("erro de store: {e}", "store error: {e}", e=e), file=sys.stderr)
             return 2
+
+    if threshold is not None:
+        failing = [f for f in report.collapsed() if f.severity >= threshold]
+        if failing:
+            print(Lf("Reprovado: {n} achado(s) >= {sev}",
+                     "Failed: {n} finding(s) >= {sev}",
+                     n=len(failing), sev=threshold.name))
+            return 1
     return 0
 
 
