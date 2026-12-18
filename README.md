@@ -99,6 +99,30 @@ thursec run example.com -m config_audit.tls_headers --scope scope.yaml
 thursec run host.lab.example -c config_audit --scope scope.yaml -o report.html
 ```
 
+### SARIF output (GitHub code scanning)
+
+`-o report.sarif` (extension is case-insensitive) writes SARIF 2.1.0 next to the
+existing `.json` / `.md` / `.html` formats.
+
+Severity mapping (`level` and `properties."security-severity"`):
+
+| ThurSec | SARIF level | security-severity |
+| --- | --- | --- |
+| CRITICAL | error | 9.5 |
+| HIGH | error | 8.0 |
+| MEDIUM | warning | 5.5 |
+| LOW | note | 3.0 |
+| INFO | note | 0.0 |
+
+`ruleId` is the rule name for `secret_scan`, and `<module>/<title slug>` for
+every other module (never a path or target). Findings with `metadata` `file` +
+`line` get a relative `physicalLocation`; the others carry the target only as a
+`logicalLocation`. **Caveat:** GitHub code scanning only annotates results that
+have a `physicalLocation` inside the repository, so findings from modules
+without a file/line stay in the SARIF file but do not show up as annotated
+alerts. Evidence is only the already-masked text; secret values are never
+written.
+
 A bare `thursec run <target>` (no `-m`/`-c`) runs **passive modules only**, so it
 can never touch an out-of-scope host by accident.
 

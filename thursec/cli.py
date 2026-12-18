@@ -119,8 +119,10 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "-o", "--output", type=Path,
         help=L(
-            "Escreve um relatório. Formato inferido da extensão (.json/.md/.html).",
-            "Write a report. Format inferred from extension (.json/.md/.html).",
+            "Escreve um relatório. Formato inferido da extensão "
+            "(.json/.md/.html/.sarif).",
+            "Write a report. Format inferred from extension "
+            "(.json/.md/.html/.sarif).",
         ),
     )
     run.add_argument(
@@ -527,10 +529,14 @@ def _write_report(report: Report, path: Path) -> None:
         path.write_text(report.to_markdown())
     elif ext in (".html", ".htm"):
         path.write_text(report.to_html())
+    elif ext == ".sarif":
+        path.write_text(report.to_sarif(), encoding="utf-8")
     else:
         raise SystemExit(Lf(
-            "Formato de relatório desconhecido: {ext!r} (use .json/.md/.html)",
-            "Unknown report format: {ext!r} (use .json/.md/.html)", ext=ext))
+            "Formato de relatório desconhecido: {ext!r} "
+            "(use .json/.md/.html/.sarif)",
+            "Unknown report format: {ext!r} (use .json/.md/.html/.sarif)",
+            ext=ext))
 
 
 def _cmd_diff(args: argparse.Namespace) -> int:

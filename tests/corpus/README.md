@@ -85,3 +85,15 @@ Espécie nova (token do GitHub, do Slack) entra em `GERADORES`, não no arquivo.
 
 Nessa ordem a regressão fica impossível. Na ordem inversa, você conserta e perde
 a prova.
+
+## Schema SARIF e golden (fora do corpus)
+
+`tests/support/sarif-schema-2.1.0.json` é o schema oficial do OASIS, baixado sem
+alteração de
+`https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json`
+(draft-04, referências internas; sha256
+`c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e`).
+`tests/test_sarif.py` valida a saída com `jsonschema.Draft4Validator`. O golden
+`tests/support/golden/segredo-aws-env.sarif` vem do `secret_scan` real sobre o
+artefato deste caso, e é comparado estruturalmente; ele só contém o texto já
+mascarado, nunca o valor do segredo.

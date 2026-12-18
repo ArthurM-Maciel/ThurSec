@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import html
 import json
+import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -16,6 +18,57 @@ from typing import Any
 
 from .finding import Finding, Severity
 from .i18n import L, Lf
+
+SARIF_VERSION = "2.1.0"
+SARIF_SCHEMA = (
+    "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/"
+    "sarif-schema-2.1.0.json"
+)
+
+# Severidade do ThurSec -> (level do SARIF, "security-severity" do GitHub).
+_SARIF_SEVERITY: dict[Severity, tuple[str, float]] = {
+    Severity.CRITICAL: ("error", 9.5),
+    Severity.HIGH: ("error", 8.0),
+    Severity.MEDIUM: ("warning", 5.5),
+    Severity.LOW: ("note", 3.0),
+    Severity.INFO: ("note", 0.0),
+}
+
+
+def _slug(text: str) -> str:
+    """Slug ASCII estável: minúsculas, hífens, sem acento."""
+    ascii_ = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", ascii_.lower()).strip("-")
+
+
+def _sarif_rule_id(f: Finding) -> str:
+    """Id de regra que nunca carrega caminho nem alvo.
+
+    ``secret_scan`` declara o nome da regra em ``metadata["rule"]``. Os demais
+    módulos usam ``<módulo>/<slug do título>``, com o alvo removido do título
+    antes (títulos como "Possível X em app/.env" trariam o caminho para o id).
+    """
+    rule = f.metadata.get("rule")
+    if isinstance(rule, str) and rule.strip():
+        return rule.strip()
+    title = f.title
+    if f.target:
+        title = title.replace(f.target, " ")
+    return f"{f.module}/{_slug(title) or 'finding'}"
+
+
+def _sarif_uri(file: Any) -> str | None:
+    """URI relativo e seguro, ou ``None`` se o caminho não puder ser exposto."""
+    if not isinstance(file, str) or not file.strip():
+        return None
+    uri = file.strip().replace("\\", "/")
+    if uri.startswith(("/", "file:")) or re.match(r"^[A-Za-z]:", uri):
+        return None
+    parts = uri.split("/")
+    if ".." in parts:
+        return None
+    uri = "/".join(p for p in parts if p not in ("", "."))
+    return uri or None
 
 
 def _sev_label(name: str) -> str:
@@ -277,6 +330,102 @@ class Report:
                 ]
             lines.append("")
         return "\n".join(lines)
+
+    def to_sarif(self) -> str:
+        """SARIF 2.1.0 — o formato que o code scanning do GitHub consome.
+
+        Severidade (``level`` e ``properties."security-severity"``)::
+
+            CRITICAL -> error   / 9.5
+            HIGH     -> error   / 8.0
+            MEDIUM   -> warning / 5.5
+            LOW      -> note    / 3.0
+            INFO     -> note    / 0.0
+
+        ``ruleId``: ``metadata["rule"]`` no ``secret_scan``; nos demais,
+        ``<módulo>/<slug do título>``. Nunca caminho nem alvo.
+
+        Localização: com ``metadata["file"]`` e ``["line"]`` o resultado ganha
+        ``physicalLocation`` (URI relativo, ``/``, sem ``..``). Sem eles não se
+        inventa arquivo: o alvo vai em ``logicalLocations``. O GitHub só
+        mostra no code scanning resultados com ``physicalLocation`` dentro do
+        repositório; os demais ficam no JSON, mas não viram alerta anotado.
+
+        Evidência: só o texto já mascarado pelo módulo (``_redact_line``); o
+        valor do segredo nunca entra. Determinístico: sem timestamps.
+        """
+        from thursec import __version__
+
+        rules: list[dict[str, Any]] = []
+        index: dict[str, int] = {}
+        results: list[dict[str, Any]] = []
+        for f in self.sorted():
+            level, score = _SARIF_SEVERITY[f.severity]
+            rule_id = _sarif_rule_id(f)
+            if rule_id not in index:
+                index[rule_id] = len(rules)
+                rule: dict[str, Any] = {
+                    "id": rule_id,
+                    "name": rule_id,
+                    "shortDescription": {
+                        "text": rule_id if f.metadata.get("rule") else f.title
+                    },
+                    "defaultConfiguration": {"level": level},
+                    "properties": {"security-severity": score},
+                }
+                if f.recommendation:
+                    rule["help"] = {"text": f.recommendation}
+                if f.references:
+                    rule["helpUri"] = f.references[0]
+                rules.append(rule)
+
+            text = f.title if not f.description else f"{f.title}\n\n{f.description}"
+            if f.evidence:
+                text += f"\n\n{f.evidence.strip()}"
+            props: dict[str, Any] = {
+                "security-severity": score,
+                "module": f.module,
+                "severity": f.severity.name,
+            }
+            also = f.metadata.get("also_seen_by")
+            if also:
+                props["also_seen_by"] = list(also)
+            result: dict[str, Any] = {
+                "ruleId": rule_id,
+                "ruleIndex": index[rule_id],
+                "level": level,
+                "message": {"text": text},
+                "partialFingerprints": {"thursec/v1": f.fingerprint},
+                "properties": props,
+            }
+            uri = _sarif_uri(f.metadata.get("file"))
+            line = f.metadata.get("line")
+            if uri and isinstance(line, int) and not isinstance(line, bool) and line >= 1:
+                result["locations"] = [{
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": uri},
+                        "region": {"startLine": line},
+                    }
+                }]
+            elif f.target:
+                result["locations"] = [{
+                    "logicalLocations": [{"name": f.target, "kind": "resource"}]
+                }]
+            results.append(result)
+
+        doc = {
+            "$schema": SARIF_SCHEMA,
+            "version": SARIF_VERSION,
+            "runs": [{
+                "tool": {"driver": {
+                    "name": "ThurSec",
+                    "version": __version__,
+                    "rules": rules,
+                }},
+                "results": results,
+            }],
+        }
+        return json.dumps(doc, indent=2, ensure_ascii=False)
 
     def to_html(self) -> str:
         rows = []

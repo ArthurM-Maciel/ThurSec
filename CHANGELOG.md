@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The report could not be fed to GitHub code scanning.** Getting ThurSec
+  findings into the Security tab meant writing a converter from the JSON report
+  by hand. `-o report.sarif` (case-insensitive) now writes SARIF 2.1.0,
+  validated in the test suite against the official OASIS schema. CRITICAL/HIGH
+  map to `error`, MEDIUM to `warning`, LOW/INFO to `note`, with a numeric
+  `security-severity` for ranking. `secret_scan` findings carry file and line;
+  findings from other modules have no file, so GitHub will not annotate them
+  (see README). Only the already-masked evidence is written, never the secret.
 - **`thursec run` could not fail a pipeline.** It exited 0 whether the scan
   found nothing or a critical hole, so wiring it into CI meant parsing the JSON
   report by hand. `--fail-on SEVERITY` (info, low, medium, high, critical;
