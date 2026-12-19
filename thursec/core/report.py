@@ -7,8 +7,10 @@ self-contained HTML file (the client deliverable).
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -16,6 +18,50 @@ from typing import Any
 
 from .finding import Finding, Severity
 from .i18n import L, Lf
+
+SARIF_VERSION = "2.1.0"
+SARIF_SCHEMA = (
+    "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/"
+    "sarif-schema-2.1.0.json"
+)
+
+_SARIF_LEVEL = {
+    Severity.CRITICAL: "error",
+    Severity.HIGH: "error",
+    Severity.MEDIUM: "warning",
+    Severity.LOW: "note",
+    Severity.INFO: "note",
+}
+
+
+def _sarif_rule_id(f: Finding) -> str:
+    """Id de regra estável: não depende de alvo, ordem nem execução."""
+    rule = f.metadata.get("rule")
+    if f.module == "deps_secrets.secret_scan" and isinstance(rule, str) and rule:
+        return rule
+    norm = re.sub(r"\s+", " ", f.title).strip().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", norm).strip("-")[:48].strip("-")
+    digest = hashlib.sha256(norm.encode()).hexdigest()[:8]
+    return f"{f.module}/{slug}-{digest}" if slug else f"{f.module}/{digest}"
+
+
+def _sarif_uri(file: Any) -> str | None:
+    """URI relativo do arquivo, ou ``None`` — nunca inventa um caminho.
+
+    Caminho absoluto, ``file://`` ou com ``..`` não vira localização: sem a raiz
+    do repositório não há como torná-lo relativo sem adivinhar.
+    """
+    if not isinstance(file, str) or not file.strip():
+        return None
+    path = file.strip().replace("\\", "/")
+    if "://" in path or path.startswith("/") or re.match(r"^[A-Za-z]:/", path):
+        return None
+    while path.startswith("./"):
+        path = path[2:]
+    parts = path.split("/")
+    if not path or ".." in parts or "" in parts:
+        return None
+    return path
 
 
 def _sev_label(name: str) -> str:
@@ -220,6 +266,89 @@ class Report:
             },
             indent=2,
         )
+
+    def to_sarif(self) -> str:
+        """SARIF 2.1.0 (para ferramentas de code scanning), determinístico.
+
+        Severidade -> ``level``: CRITICAL e HIGH -> ``error``; MEDIUM ->
+        ``warning``; LOW e INFO -> ``note``. SARIF não tem nível acima de
+        ``error``, então CRITICAL e HIGH se distinguem só em ``properties``.
+
+        ``ruleId``: o nome da regra em ``secret_scan``; nos demais, módulo +
+        título normalizado (minúsculas, sem pontuação) + hash curto. A
+        evidência vai como veio — já redigida pelo módulo — em
+        ``properties.evidence``. ``locations`` só existe quando o achado traz
+        ``metadata["file"]`` relativo e ``metadata["line"]``. Sem timestamp: a
+        mesma entrada gera os mesmos bytes.
+        """
+        rules: dict[str, dict[str, Any]] = {}
+        results: list[dict[str, Any]] = []
+        for f in self.sorted():
+            rule_id = _sarif_rule_id(f)
+            rule = rules.get(rule_id)
+            if rule is None:
+                rule = {
+                    "id": rule_id,
+                    "name": str(f.metadata.get("rule") or f.title),
+                }
+                rules[rule_id] = rule
+            if f.recommendation and "help" not in rule:
+                rule["help"] = {"text": f.recommendation}
+            text = f.title + (f"\n\n{f.description}" if f.description else "")
+            props: dict[str, Any] = {
+                "module": f.module,
+                "target": f.target,
+                "severity": f.severity.name,
+            }
+            if f.evidence:
+                props["evidence"] = f.evidence
+            result: dict[str, Any] = {
+                "ruleId": rule_id,
+                "level": _SARIF_LEVEL[f.severity],
+                "message": {"text": text},
+                "partialFingerprints": {"thursec/v1": f.fingerprint},
+                "properties": props,
+            }
+            uri = _sarif_uri(f.metadata.get("file"))
+            line = f.metadata.get("line")
+            if (
+                uri is not None
+                and isinstance(line, int)
+                and not isinstance(line, bool)
+                and line >= 1
+            ):
+                result["locations"] = [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": uri},
+                            "region": {"startLine": line},
+                        }
+                    }
+                ]
+            results.append(result)
+        ordered = sorted(rules.values(), key=lambda r: r["id"])
+        index = {r["id"]: i for i, r in enumerate(ordered)}
+        for r in results:
+            r["ruleIndex"] = index[r["ruleId"]]
+        from .. import __version__
+
+        doc = {
+            "$schema": SARIF_SCHEMA,
+            "version": SARIF_VERSION,
+            "runs": [
+                {
+                    "tool": {
+                        "driver": {
+                            "name": "ThurSec",
+                            "version": __version__,
+                            "rules": ordered,
+                        }
+                    },
+                    "results": results,
+                }
+            ],
+        }
+        return json.dumps(doc, indent=2)
 
     def to_markdown(self) -> str:
         # Uma vez só: ``sorted()`` e ``counts()`` refazem o agrupamento a cada

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThurSec",
+          "version": "0.2.0",
+          "rules": [
+            {
+              "id": "AWS Access Key ID",
+              "name": "AWS Access Key ID",
+              "help": {
+                "text": "Revogue/rotacione a credencial imediatamente, remova-a do arquivo e expurgue-a do histórico de controle de versão (ex.: git filter-repo / BFG). Guarde segredos em um gerenciador de segredos ou no ambiente, nunca no código."
+              }
+            },
+            {
+              "id": "AWS Secret Access Key",
+              "name": "AWS Secret Access Key",
+              "help": {
+                "text": "Revogue/rotacione a credencial imediatamente, remova-a do arquivo e expurgue-a do histórico de controle de versão (ex.: git filter-repo / BFG). Guarde segredos em um gerenciador de segredos ou no ambiente, nunca no código."
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "AWS Secret Access Key",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "Possível AWS Secret Access Key em .env\n\nUma string correspondente a 'AWS Secret Access Key' foi encontrada em .env na linha 4."
+          },
+          "partialFingerprints": {"thursec/v1": "1fdc64fd989ccfd7"},
+          "properties": {
+            "module": "deps_secrets.secret_scan",
+            "target": "alvo",
+            "severity": "CRITICAL",
+            "evidence": "AWS_SECRET_ACCESS_KEY=ctFF********************************QMmp"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": ".env"},
+                "region": {"startLine": 4}
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "AWS Access Key ID",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "Possível AWS Access Key ID em .env\n\nUma string correspondente a 'AWS Access Key ID' foi encontrada em .env na linha 3."
+          },
+          "partialFingerprints": {"thursec/v1": "6738d7034ab816ea"},
+          "properties": {
+            "module": "deps_secrets.secret_scan",
+            "target": "alvo",
+            "severity": "HIGH",
+            "evidence": "AWS_ACCESS_KEY_ID=AKIA************5QO2"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": ".env"},
+                "region": {"startLine": 3}
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

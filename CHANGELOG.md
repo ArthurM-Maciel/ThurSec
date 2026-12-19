@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The report could not be fed to a code-scanning tool.** Findings only came
+  out as JSON, Markdown or HTML, so getting a `secret_scan` hit into a PR or a
+  security dashboard meant writing a converter by hand. `-o report.sarif` now
+  writes SARIF 2.1.0: one result per finding, with severity, the file and line
+  when the finding has them, the remediation step on the rule, and the
+  fingerprint so the same defect is recognised on the next run. Evidence is
+  passed on already redacted, and the output is byte-identical for the same
+  findings. Findings without a file (network checks) carry no location. Not yet
+  verified in GitHub's Security tab.
 - **`thursec run` could not fail a pipeline.** It exited 0 whether the scan
   found nothing or a critical hole, so wiring it into CI meant parsing the JSON
   report by hand. `--fail-on SEVERITY` (info, low, medium, high, critical;
