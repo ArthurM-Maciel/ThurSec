@@ -96,7 +96,7 @@ docker run --rm -v "$PWD/scope.yaml:/app/scope.yaml:ro" \
 ```bash
 thursec list                                      # see available modules
 thursec run example.com -m config_audit.tls_headers --scope scope.yaml
-thursec run host.lab.example -c config_audit --scope scope.yaml -o report.html
+thursec run host.lab.example -c config_audit --scope scope.yaml -o report.html   # .json, .md, .html or .sarif
 ```
 
 A bare `thursec run <target>` (no `-m`/`-c`) runs **passive modules only**, so it
@@ -116,6 +116,23 @@ out per run when you know what is in there:
 ```bash
 thursec run . --opt "exclude=tests/*,DEMO.md,docs/*"
 ```
+
+### SARIF output
+
+`-o report.sarif` writes SARIF 2.1.0, the format code-scanning tools read.
+Severity maps to the SARIF `level` as: CRITICAL and HIGH -> `error`, MEDIUM ->
+`warning`, LOW and INFO -> `note`. SARIF has no level above `error`, so the
+exact severity also travels in `properties.severity`. Rule ids are the rule name
+for `secret_scan` and module + normalized title for the others; the evidence
+goes through as the module redacted it. A result has a `locations` entry only
+when the finding carries a relative `file` and a `line`; it never invents one.
+The output has no timestamp, so the same findings give the same bytes.
+
+Limitations: results without `locations` (anything that is not a file in a
+repository) may render poorly once uploaded to a code-scanning view. The check
+in GitHub's Security tab has not been done; that validation is Arthur's. The
+test suite validates against the official schema offline
+(`tests/fixtures/sarif/`).
 
 Modules that call a public API accept a `timeout` option, and the NVD lookup
 accepts an optional API key — without one NIST rate-limits to 5 requests per
