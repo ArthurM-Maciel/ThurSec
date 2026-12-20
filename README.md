@@ -117,6 +117,31 @@ out per run when you know what is in there:
 thursec run . --opt "exclude=tests/*,DEMO.md,docs/*"
 ```
 
+### SARIF output
+
+`-o report.sarif` writes SARIF 2.1.0 (GitHub Code Scanning and other viewers).
+
+| ThurSec  | SARIF `level` | `security-severity` |
+| -------- | ------------- | ------------------- |
+| CRITICAL | error         | 9.5                 |
+| HIGH     | error         | 8.0                 |
+| MEDIUM   | warning       | 5.5                 |
+| LOW      | note          | 3.0                 |
+| INFO     | note          | 0.0                 |
+
+- `ruleId`: for `secret_scan` the rule name; for other modules the module id
+  plus the normalized title. The message is the title plus the recommendation;
+  the (already redacted) evidence goes in `properties.evidence`. A secret value
+  never appears in the output.
+- Locations: only findings that carry a file and line (today, `secret_scan`)
+  get a `physicalLocation`, with a URI relative to the scanned directory
+  (`%SRCROOT%`). Findings without them (TLS, headers, DNS...) have no
+  `locations` rather than a made-up one.
+- Limitation: the URI is relative to the *scanned directory*. If you scan a
+  subdirectory of a repository (`thursec run ./src`), the paths will not match
+  the repository root and GitHub cannot anchor the annotation. Run from the
+  repository root.
+
 Modules that call a public API accept a `timeout` option, and the NVD lookup
 accepts an optional API key — without one NIST rate-limits to 5 requests per
 window, which is the usual cause of a slow or timed-out `vuln.cve_lookup`:

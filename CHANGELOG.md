@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The scan could not feed GitHub Code Scanning.** The only machine format was
+  ad-hoc JSON, so putting a leaked key on the repository's Security tab meant
+  writing a converter. `-o report.sarif` now writes SARIF 2.1.0: CRITICAL/HIGH
+  become `error`, MEDIUM `warning`, LOW/INFO `note`, each with a numeric
+  `security-severity`. Findings with a file and line (`secret_scan`) point at
+  that line; the others carry no location instead of a false one. A secret
+  value never reaches the file, only the already redacted evidence. Scanning a
+  subdirectory yields paths relative to it, which GitHub will not anchor to the
+  repository root.
 - **`thursec run` could not fail a pipeline.** It exited 0 whether the scan
   found nothing or a critical hole, so wiring it into CI meant parsing the JSON
   report by hand. `--fail-on SEVERITY` (info, low, medium, high, critical;

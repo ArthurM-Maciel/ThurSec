@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -121,6 +122,65 @@ def collapse_key(
         return fingerprint
     return f"{target}|{explicit}|{severity_level}"
 
+SARIF_SCHEMA_URI = (
+    "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/"
+    "sarif-schema-2.1.0.json"
+)
+
+#: Severidade do ThurSec -> (``level`` do SARIF, ``security-severity``).
+#:
+#: ============  =======  ================
+#: ThurSec       level    security-severity
+#: ============  =======  ================
+#: CRITICAL      error    9.5
+#: HIGH          error    8.0
+#: MEDIUM        warning  5.5
+#: LOW           note     3.0
+#: INFO          note     0.0
+#: ============  =======  ================
+#:
+#: ``security-severity`` é a string numérica (escala CVSS 0-10) que o GitHub
+#: Code Scanning usa para separar crítico/alto/médio/baixo; ``level`` sozinho
+#: não distingue CRITICAL de HIGH.
+SARIF_SEVERITY: dict[Severity, tuple[str, str]] = {
+    Severity.CRITICAL: ("error", "9.5"),
+    Severity.HIGH: ("error", "8.0"),
+    Severity.MEDIUM: ("warning", "5.5"),
+    Severity.LOW: ("note", "3.0"),
+    Severity.INFO: ("note", "0.0"),
+}
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "finding"
+
+
+def _sarif_rule_id(f: Finding) -> str:
+    """``secret_scan``: o nome da regra. Demais: módulo + título normalizado."""
+    rule = f.metadata.get("rule")
+    if f.module == "deps_secrets.secret_scan" and rule:
+        return str(rule)
+    return f"{f.module}/{_slug(f.title)}"
+
+
+def _sarif_location(f: Finding) -> dict[str, Any] | None:
+    """Localização física só quando o achado traz ``file`` e ``line`` reais."""
+    file = f.metadata.get("file")
+    line = f.metadata.get("line")
+    if not isinstance(file, str) or not file:
+        return None
+    if isinstance(line, bool) or not isinstance(line, int) or line < 1:
+        return None
+    uri = file.replace("\\", "/")
+    if uri.startswith("/") or re.match(r"^[A-Za-z]:", uri) or ".." in uri.split("/"):
+        return None  # caminho fora da raiz: melhor sem localização que falsa
+    return {
+        "physicalLocation": {
+            "artifactLocation": {"uri": uri, "uriBaseId": "%SRCROOT%"},
+            "region": {"startLine": line},
+        }
+    }
+
 
 def _tally(findings: list[Finding]) -> dict[str, int]:
     c = Counter(f.severity for f in findings)
@@ -220,6 +280,79 @@ class Report:
             },
             indent=2,
         )
+
+    def to_sarif(self) -> str:
+        """SARIF 2.1.0, para o Code Scanning do GitHub e afins.
+
+        Severidade: ver :data:`SARIF_SEVERITY` (CRITICAL/HIGH -> error,
+        MEDIUM -> warning, LOW/INFO -> note, mais ``security-severity``).
+
+        Localização: só há ``locations`` quando o achado traz
+        ``metadata["file"]`` e ``metadata["line"]``. Sem eles o resultado sai
+        sem ``locations`` — não inventamos uma localização. Hoje só o
+        ``secret_scan`` informa ambos. O ``uri`` é relativo ao diretório
+        varrido (``%SRCROOT%``): se o alvo for um subdiretório do repositório,
+        o caminho não casa com a raiz do repositório e o GitHub não ancora a
+        anotação; rode a partir da raiz do repositório.
+
+        A mensagem é título + recomendação; a evidência (já redigida pelo
+        módulo) vai em ``properties["evidence"]``. O valor de um segredo nunca
+        entra na saída.
+        """
+        rules: dict[str, dict[str, Any]] = {}
+        results: list[dict[str, Any]] = []
+        for f in self.sorted():
+            rule_id = _sarif_rule_id(f)
+            level, score = SARIF_SEVERITY[f.severity]
+            if rule_id not in rules:
+                rule_title = (
+                    str(f.metadata["rule"])
+                    if rule_id == f.metadata.get("rule")
+                    else f.title
+                )
+                rules[rule_id] = {
+                    "id": rule_id,
+                    "name": rule_title,
+                    "shortDescription": {"text": rule_title},
+                    "defaultConfiguration": {"level": level},
+                    "properties": {"security-severity": score},
+                }
+            text = f.title
+            if f.recommendation:
+                text = f"{f.title}\n\n{f.recommendation}"
+            props: dict[str, Any] = {"security-severity": score}
+            if f.evidence:
+                props["evidence"] = f.evidence.strip()
+            result: dict[str, Any] = {
+                "ruleId": rule_id,
+                "level": level,
+                "message": {"text": text},
+                "partialFingerprints": {"thursecFingerprint/v1": f.fingerprint},
+                "properties": props,
+            }
+            loc = _sarif_location(f)
+            if loc is not None:
+                result["locations"] = [loc]
+            results.append(result)
+        from .. import __version__
+
+        doc = {
+            "$schema": SARIF_SCHEMA_URI,
+            "version": "2.1.0",
+            "runs": [
+                {
+                    "tool": {
+                        "driver": {
+                            "name": "ThurSec",
+                            "version": __version__,
+                            "rules": list(rules.values()),
+                        }
+                    },
+                    "results": results,
+                }
+            ],
+        }
+        return json.dumps(doc, indent=2)
 
     def to_markdown(self) -> str:
         # Uma vez só: ``sorted()`` e ``counts()`` refazem o agrupamento a cada

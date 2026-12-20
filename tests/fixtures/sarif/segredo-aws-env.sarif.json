@@ -1,0 +1,98 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThurSec",
+          "version": "<versao>",
+          "rules": [
+            {
+              "id": "AWS Secret Access Key",
+              "name": "AWS Secret Access Key",
+              "shortDescription": {
+                "text": "AWS Secret Access Key"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "9.5"
+              }
+            },
+            {
+              "id": "AWS Access Key ID",
+              "name": "AWS Access Key ID",
+              "shortDescription": {
+                "text": "AWS Access Key ID"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "8.0"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "AWS Secret Access Key",
+          "level": "error",
+          "message": {
+            "text": "Possível AWS Secret Access Key em .env\n\nRevogue/rotacione a credencial imediatamente, remova-a do arquivo e expurgue-a do histórico de controle de versão (ex.: git filter-repo / BFG). Guarde segredos em um gerenciador de segredos ou no ambiente, nunca no código."
+          },
+          "partialFingerprints": {
+            "thursecFingerprint/v1": "<fingerprint>"
+          },
+          "properties": {
+            "security-severity": "9.5",
+            "evidence": "AWS_SECRET_ACCESS_KEY=ctFF********************************QMmp"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": ".env",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "AWS Access Key ID",
+          "level": "error",
+          "message": {
+            "text": "Possível AWS Access Key ID em .env\n\nRevogue/rotacione a credencial imediatamente, remova-a do arquivo e expurgue-a do histórico de controle de versão (ex.: git filter-repo / BFG). Guarde segredos em um gerenciador de segredos ou no ambiente, nunca no código."
+          },
+          "partialFingerprints": {
+            "thursecFingerprint/v1": "<fingerprint>"
+          },
+          "properties": {
+            "security-severity": "8.0",
+            "evidence": "AWS_ACCESS_KEY_ID=AKIA************5QO2"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": ".env",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
