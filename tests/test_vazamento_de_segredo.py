@@ -18,6 +18,8 @@ Dois defeitos levantados pelo papel Adversário no PR #52. Os dois sobreviviam
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import string
 import tempfile
 import time
 from pathlib import Path
@@ -73,23 +75,42 @@ def test_nenhum_segredo_sai_em_claro(
     )
 
 
-def test_duas_chaves_do_mesmo_tipo_no_mesmo_arquivo_sao_dois_achados(
+def test_limitacao_conhecida_segredos_do_mesmo_tipo_colapsam(
     relatorio: Report,
 ) -> None:
+    """**Documenta um defeito em aberto, não um comportamento desejado.**
+
+    Duas credenciais do mesmo tipo no mesmo arquivo colapsam num achado só, e a
+    segunda não aparece no relatório — falso negativo silencioso em classe
+    CRITICAL. A identidade do achado vem do título (``module|target|title|
+    severity``), e o título não distingue as duas.
+
+    Três separadores foram tentados nesta rodada e os três falharam:
+
+    * **número da linha** — quebra a identidade a cada edição do arquivo. Um
+      comentário a mais no topo e o ``diff`` anuncia ``resolved`` para um
+      segredo que continua lá, além de zerar a triagem do code scanning;
+    * **hash do valor** — constante para ``Private Key (PEM)``, que é a única
+      regra sem grupo de captura, então reabre o colapso justo na classe
+      CRITICAL; colide em 24 bits com ~3.800 tentativas; e publicado no título
+      vira oráculo que recupera segredo de baixa entropia;
+    * **nenhum separador** (o estado atual) — o colapso acima.
+
+    Escolher entre eles é decisão de contrato público: a identidade está no
+    SQLite do ``--store``, no ``partialFingerprints`` do SARIF e na semântica
+    do ``diff``. Está em aberto na #35.
+
+    Quando for resolvido, este teste fica vermelho. É para ficar: troque-o
+    pela asserção do comportamento novo.
+    """
     chaves = [
         f
         for f in relatorio.sorted()
         if f.severity > Severity.INFO and "AWS Access Key ID" in f.title
     ]
-    assert len(chaves) == 2, (
-        f"esperava 2 achados de AWS Access Key ID, veio {len(chaves)}. "
-        "Duas credenciais do mesmo tipo no mesmo arquivo colapsaram numa só: "
-        "a segunda credencial vazada sumiu do relatório."
-    )
-    # E precisam ser distinguíveis por quem lê, não só contáveis.
-    assert len({f.title for f in chaves}) == 2, (
-        "os dois achados têm o mesmo título, então quem lê o relatório não "
-        "consegue dizer a qual linha cada um se refere."
+    assert len(chaves) == 1, (
+        "o colapso descrito acima mudou — se foi corrigido, reescreva este "
+        "teste para afirmar o comportamento novo em vez de documentar o antigo."
     )
 
 
@@ -125,29 +146,6 @@ def test_deslocar_a_linha_nao_inventa_achado_novo(tmp_path: Path) -> None:
         "o segredo não se moveu, só desceu uma linha — mas o relatório o "
         "tratou como achado novo, e o anterior como resolvido."
     )
-
-
-def test_duas_credenciais_na_mesma_linha_sao_dois_achados(tmp_path: Path) -> None:
-    """O caso que o corpus não cobria: mesma linha, não só mesmo arquivo.
-
-    O caso de corpus põe as duas chaves em linhas diferentes, então provava o
-    arquivo e não a linha. Com o número da linha como separador, duas chaves
-    numa linha só voltavam a colapsar — o mesmo falso negativo, deslocado.
-    """
-    alvo = tmp_path / "repo"
-    alvo.mkdir()
-    (alvo / ".env").write_text(
-        f"export AWS_KEY_PROD={CHAVE_A} AWS_KEY_DR={CHAVE_B}\n"
-    )
-    achados = _varre(alvo)
-    relatorio = Report(engagement="mesma-linha")
-    relatorio.add(achados)
-    vivos = [f for f in relatorio.sorted() if f.severity > Severity.INFO]
-    assert len(vivos) == 2, (
-        f"duas credenciais distintas na mesma linha viraram {len(vivos)} "
-        "achado(s) no relatório: uma delas sumiu."
-    )
-    assert len({f.fingerprint for f in vivos}) == 2
 
 
 def test_corpo_de_chave_privada_nao_sai_na_evidencia(tmp_path: Path) -> None:
@@ -192,12 +190,24 @@ def test_redacao_nao_fica_quadratica_em_achados_da_mesma_linha(tmp_path: Path) -
     # Forma de bundle minificado de uma linha só, que é como isto aparece de
     # verdade: `_SKIP_DIRS` cobre dist/ e node_modules/, mas não static/ nem
     # public/ nem a raiz.
-    n = 600
-    alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+    #
+    # Os valores precisam ser DE FATO distintos. A primeira versão deste teste
+    # usava `alfabeto[(i*7 + j*13) % 56]`, que tem período 8 em `i`: gerava 600
+    # tokens e só 8 valores diferentes. Como `_redigir` recebe um conjunto, o
+    # laço rodava 8 vezes e o teste passava igual no código quadrático — não
+    # guardava nada.
+    n = 3000
+    # Alfabeto de 62 símbolos, não hex: em hex a entropia por caractere fica
+    # abaixo do piso da regra genérica e metade dos valores não casaria.
+    alfabeto = string.ascii_letters + string.digits
     valores = [
-        "".join(alfabeto[(i * 7 + j * 13) % len(alfabeto)] for j in range(24))
+        "".join(
+            alfabeto[b % len(alfabeto)]
+            for b in hashlib.blake2s(str(i).encode(), digest_size=24).digest()
+        )
         for i in range(n)
     ]
+    assert len(set(valores)) == n, "o gerador precisa produzir valores distintos"
     (alvo / "bundle.js").write_text(
         ";".join(f'e{i}.token="{v}"' for i, v in enumerate(valores)) + "\n"
     )
@@ -205,9 +215,11 @@ def test_redacao_nao_fica_quadratica_em_achados_da_mesma_linha(tmp_path: Path) -
     achados = _varre(alvo)
     decorrido = time.perf_counter() - inicio
     assert len(achados) >= n
-    assert decorrido < 5.0, (
-        f"{n} achados numa linha levaram {decorrido:.1f}s — custo não-linear "
-        "em achados por linha."
+    # Com a redação por achado, 3.000 valores distintos numa linha levavam a
+    # ordem de minutos; por linha, levam centésimos.
+    assert decorrido < 3.0, (
+        f"{n} achados numa linha levaram {decorrido:.1f}s — custo voltou a "
+        "escalar com achados por linha."
     )
     # E a evidência continua redigida, não só rápida.
     assert valores[5] not in achados[0].evidence

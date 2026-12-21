@@ -209,9 +209,22 @@ def _sarif_uri(raw: Any) -> str | None:
     # UnicodeEncodeError — relatório nenhum saía. O caminho de volta por
     # ``surrogateescape`` recupera os bytes originais, que é justamente o que
     # a RFC 3986 manda percent-encodar.
-    return "/".join(
-        quote(p.encode("utf-8", "surrogateescape"), safe="") for p in parts
-    )
+    return "/".join(quote(_bytes_do_segmento(p), safe="") for p in parts)
+
+
+def _bytes_do_segmento(parte: str) -> bytes:
+    """Os bytes de um segmento de caminho, sem nunca estourar.
+
+    ``surrogateescape`` só sabe re-encodar U+DC80–U+DCFF, que é a faixa que o
+    ``os.walk`` produz em POSIX. Qualquer outro surrogate solto — alcançável
+    no Windows, que aceita surrogate desemparelhado em NTFS — ainda derrubava
+    ``to_sarif()`` inteiro, e não só a localização daquele achado: o relatório
+    todo deixava de sair por causa de um byte num nome de arquivo.
+    """
+    try:
+        return parte.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        return parte.encode("utf-8", "replace")
 
 
 def _sarif_target(raw: Any) -> str:

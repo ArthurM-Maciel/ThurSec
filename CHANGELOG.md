@@ -38,28 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first so a short value that prefixes a longer one cannot leave its tail
   exposed. Affected JSON, Markdown and HTML reports too.
 
-- **A second leaked credential vanished from the report.** Two secrets of the
-  same kind in one file produced the same finding title, so they shared an
-  identity and the second collapsed into the first during deduplication — a
-  false negative on a CRITICAL class, silent. Secret findings now carry a short
-  id derived from the secret itself (`Possible AWS Access Key ID in .env
-  #a3f91c`). The id is deliberately *not* the line number: identity has to
-  survive a line shift, because `thursec diff` reads it to decide what was
-  resolved, and because GitHub code scanning matches alerts across runs by it.
-  Keyed on the line, adding one comment at the top of a file would report every
-  secret in it as resolved-and-new — a false positive that reassures, and a
-  wipe of the triage (dismissals, reviewer notes) on every alert. The line
-  stays in the finding's description, where a reader looks for it. The scanner
-  also moved from "first match per line" to every match, so two credentials on
-  one line are both found. *Stored history: secret findings get new
-  fingerprints once, so a `--store` diff across this version shows them as new.*
-
 - **A private key was published in full.** The PEM rule matches only the
   `-----BEGIN ... PRIVATE KEY-----` header, so the key body was not a "detected
   value" and survived redaction untouched. In a one-line `.env` — the usual way
   a PEM is held in an environment variable — the report carried enough of the
   key to reconstruct the private scalar, in a finding whose own title said
-  "Private Key (PEM)". The body is now replaced with `[key body omitted]`.
+  "Private Key (PEM)". The body is now replaced with `[key body omitted]` —
+  but only when there is a body: marking unconditionally made the report
+  assert that key material had been redacted where there was none (a guard
+  clause, a README telling you *not* to commit the key, a test constant), and
+  a reviewer who used to dismiss those by reading the evidence had to open the
+  file to find out the tool was wrong.
 
 - **A minified bundle could hang the scan.** Evidence was rebuilt once per
   finding, so K findings on one line cost O(K²): a 33 KB single-line file took
@@ -99,6 +88,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   literal `%2e%2e` cannot decode back into a traversal. A backslash is treated
   as a separator only on Windows: on POSIX `bs\x.env` is one file, not a
   directory, and `c:x.env` keeps its location instead of being read as a drive.
+
+### Known
+
+- **Two secrets of the same kind in one file are still reported as one.** A
+  finding's identity is derived from its title, and the title does not tell
+  them apart, so the second collapses into the first during deduplication — a
+  silent false negative on a CRITICAL class. Three separators were tried in
+  this round and each failed differently: the **line number** breaks identity
+  on every edit to the file (adding one comment at the top makes `diff`
+  announce `resolved` for a secret that is still there, and wipes code-scanning
+  triage); a **hash of the value** is constant for `Private Key (PEM)`, the one
+  rule without a capture group, so it reopens the collapse precisely in the
+  CRITICAL class, collides within ~3,800 tries at 24 bits, and published in the
+  title works as an oracle that recovers low-entropy secrets. Choosing between
+  them changes a public contract — identity lives in the `--store` SQLite, in
+  SARIF `partialFingerprints`, and in what `diff` means — so it is tracked in
+  #35 rather than decided here.
+
+### Fixed
 
 - **A bad TLS certificate was reported as if the host were unreachable.** Every
   failure in the TLS handshake collapsed into one MEDIUM "could not establish

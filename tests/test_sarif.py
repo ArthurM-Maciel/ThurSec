@@ -298,6 +298,10 @@ def test_nome_de_arquivo_nao_utf8_nao_derruba_o_relatorio():
     que a RFC 3986 manda.
     """
     assert _uri_de("cfg\udcff.env") == "cfg%FF.env"
+    # E surrogate fora da faixa do surrogateescape (alcançável no Windows)
+    # também não pode derrubar o relatório inteiro.
+    assert _uri_de("cfg\ud800.env") is not None
+    assert _uri_de("cfg\udc00.env") is not None
 
 
 def test_espaco_nas_pontas_faz_parte_do_nome():

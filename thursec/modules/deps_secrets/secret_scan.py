@@ -12,7 +12,6 @@ so running the scanner doesn't itself write the secret into a report.
 
 from __future__ import annotations
 
-import hashlib
 import math
 import re
 from collections.abc import Iterable
@@ -204,19 +203,26 @@ class SecretScan(Module):
             rel = _relpath(path, base)
             if is_excluded(rel, excludes):
                 continue
-            for lineno, evidencia, name, value, sev in _scan_file(path):
-                # O id do segredo entra no título porque a identidade do achado
-                # é derivada dele: sem nada que separe, duas credenciais do
-                # mesmo tipo no mesmo arquivo colapsavam numa só em
-                # ``Report.add`` e a segunda sumia do relatório. Ver
-                # ``_discriminador`` para por que NÃO é o número da linha.
-                ident = _discriminador(value)
+            # ``_value`` fica sem uso enquanto a identidade do achado não
+            # distingue dois segredos do mesmo tipo (ver a limitação logo
+            # abaixo e a #35). O gerador segue devolvendo-o porque é dele
+            # que qualquer separador vai sair.
+            for lineno, evidencia, name, _value, sev in _scan_file(path):
+                # LIMITAÇÃO CONHECIDA, em aberto na #35: a identidade do achado
+                # sai do título, então duas credenciais do mesmo tipo no mesmo
+                # arquivo colapsam numa só em ``Report.add`` e a segunda não
+                # aparece no relatório. Três separadores foram tentados e os
+                # três falharam de formas diferentes — número da linha quebra a
+                # identidade a cada edição do arquivo, e hash do valor é
+                # constante para PEM (que não tem grupo de captura), colide em
+                # 24 bits e vira oráculo para segredo de baixa entropia.
+                # Escolher o separador é decisão de contrato, não de detector.
                 findings.append(
                     ctx.finding(
                         self.id,
                         L(
-                            f"Possível {name} em {rel} #{ident}",
-                            f"Possible {name} in {rel} #{ident}",
+                            f"Possível {name} em {rel}",
+                            f"Possible {name} in {rel}",
                         ),
                         sev,
                         description=L(
@@ -340,31 +346,12 @@ def _valores_sensiveis(line: str) -> list[str]:
     return encontrados
 
 
+# Corpo de PEM: base64 contíguo longo o bastante para ser material de chave.
+_CORPO_PEM = re.compile(r"[A-Za-z0-9+/]{32,}")
+
 _PEM_INICIO = re.compile(
     r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
 )
-
-
-def _discriminador(value: str) -> str:
-    """Id curto e ESTÁVEL do segredo, para separar dois achados no mesmo arquivo.
-
-    Precisa fazer duas coisas ao mesmo tempo: separar duas credenciais
-    distintas, e sobreviver a um deslocamento de linha.
-
-    O número da linha falha no segundo ponto, e falha caro. ``fingerprint``
-    promete que o mesmo problema dá o mesmo id — é com isso que o ``diff``
-    decide o que foi resolvido. Com a linha no título, acrescentar um
-    comentário no topo do arquivo renomeava todo achado dele, e o ``diff``
-    passava a anunciar ``resolved`` para um segredo que continuava lá: um
-    falso positivo que *tranquiliza*. No SARIF é pior ainda, porque o
-    fingerprint é o que o code scanning usa para casar alerta entre execuções
-    — a triagem inteira (dispensas, comentários) se perderia a cada linha
-    deslocada.
-
-    O hash é do valor, então é estável onde quer que a credencial esteja, e
-    não publica nada: seis hex de um blake2s não voltam a ser o segredo.
-    """
-    return hashlib.blake2s(value.encode("utf-8", "replace"), digest_size=3).hexdigest()
 
 
 def _redigir(line: str, valores: Iterable[str]) -> str:
@@ -384,7 +371,13 @@ def _redigir(line: str, valores: Iterable[str]) -> str:
     # Num .env de uma linha só, a forma mais comum de guardar PEM em variável
     # de ambiente, dava para reconstruir o escalar privado lendo o relatório.
     m = _PEM_INICIO.search(line)
-    if m:
+    # Só quando há corpo DE VERDADE depois do cabeçalho. Marcar sempre fazia o
+    # relatório afirmar que houve material de chave onde não houve — numa
+    # guarda `if linha.startswith("-----BEGIN ...")`, num README que manda NÃO
+    # commitar a chave, numa constante de teste. O revisor descartava esses em
+    # dois segundos lendo a evidência; com a marca, precisa abrir o arquivo
+    # para descobrir que a ferramenta mentiu. Ruído é pior que ausência.
+    if m and _CORPO_PEM.search(line[m.end() :]):
         line = line[: m.end()] + L(
             " [corpo da chave omitido]", " [key body omitted]"
         )
