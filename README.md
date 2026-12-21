@@ -97,7 +97,21 @@ docker run --rm -v "$PWD/scope.yaml:/app/scope.yaml:ro" \
 thursec list                                      # see available modules
 thursec run example.com -m config_audit.tls_headers --scope scope.yaml
 thursec run host.lab.example -c config_audit --scope scope.yaml -o report.html
+thursec run . -m deps_secrets.secret_scan -o resultado.sarif   # SARIF 2.1.0
 ```
+
+The report format is inferred from the `-o` extension: `.json`, `.md`, `.html`
+or `.sarif` (SARIF 2.1.0, for code scanning). SARIF severity mapping:
+
+| ThurSec severity | SARIF `level` |
+| --- | --- |
+| CRITICAL, HIGH | `error` |
+| MEDIUM | `warning` |
+| LOW, INFO | `note` |
+
+A finding with `file`/`line` metadata gets a `physicalLocation` (relative path,
+`/` separators); findings without a file have no `locations` and carry the
+target in `properties`. Only the already-redacted evidence is exported.
 
 A bare `thursec run <target>` (no `-m`/`-c`) runs **passive modules only**, so it
 can never touch an out-of-scope host by accident.

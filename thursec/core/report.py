@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from typing import Any
 
 from .finding import Finding, Severity
@@ -122,6 +124,40 @@ def collapse_key(
     return f"{target}|{explicit}|{severity_level}"
 
 
+SARIF_VERSION = "2.1.0"
+SARIF_SCHEMA = (
+    "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/"
+    "sarif-schema-2.1.0.json"
+)
+
+# Todo nível de Severity precisa estar aqui; um teste confere.
+SARIF_LEVELS: dict[Severity, str] = {
+    Severity.CRITICAL: "error",
+    Severity.HIGH: "error",
+    Severity.MEDIUM: "warning",
+    Severity.LOW: "note",
+    Severity.INFO: "note",
+}
+
+
+def _sarif_uri(raw: Any) -> str | None:
+    """Caminho relativo seguro para ``artifactLocation.uri``, ou ``None``.
+
+    Barras ``/``, sem ``file://``, sem caminho absoluto, sem ``..``. Se não der
+    para garantir isso, melhor não dar localização do que dar uma que vaza o
+    layout da máquina de quem rodou.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip().replace("\\", "/")
+    if "://" in text or text.startswith("/") or re.match(r"^[A-Za-z]:", text):
+        return None
+    parts = [p for p in PurePosixPath(text).parts if p != "."]
+    if not parts or ".." in parts:
+        return None
+    return "/".join(parts)
+
+
 def _tally(findings: list[Finding]) -> dict[str, int]:
     c = Counter(f.severity for f in findings)
     return {s.name: c.get(s, 0) for s in reversed(Severity)}
@@ -217,6 +253,73 @@ class Report:
                 "generated_at": self.generated_at.isoformat(),
                 "summary": self.counts(),
                 "findings": [f.to_dict() for f in self.sorted()],
+            },
+            indent=2,
+        )
+
+    def to_sarif(self) -> str:
+        """SARIF 2.1.0, para code scanning e qualquer leitor do formato.
+
+        Mapeamento de severidade (``level``): CRITICAL e HIGH -> ``error``;
+        MEDIUM -> ``warning``; LOW e INFO -> ``note``.
+
+        Um ``result`` por achado, na ordem de :meth:`sorted` (como o JSON).
+        ``ruleId`` é ``"{módulo}/{metadata['rule']}"`` quando há regra, senão o
+        id do módulo — independente de idioma. O fingerprint do achado vai em
+        ``partialFingerprints``. Com ``metadata["file"]`` há ``physicalLocation``
+        (uri relativa; ``region.startLine`` se houver ``line``); sem arquivo,
+        não há ``locations`` e o alvo vai em ``properties``.
+
+        Só sai a evidência que o módulo já redigiu; nada é recomputado aqui.
+        Determinístico: sem timestamp.
+        """
+        rules: dict[str, dict[str, Any]] = {}
+        results: list[dict[str, Any]] = []
+        for f in self.sorted():
+            rule = f.metadata.get("rule")
+            rule_id = f"{f.module}/{rule}" if rule else f.module
+            rules.setdefault(rule_id, {"id": rule_id})
+
+            props: dict[str, Any] = {"module": f.module, "severity": f.severity.name}
+            if f.recommendation:
+                props["recommendation"] = f.recommendation
+            if f.evidence:
+                props["evidence"] = f.evidence
+            if f.references:
+                props["references"] = list(f.references)
+
+            result: dict[str, Any] = {
+                "ruleId": rule_id,
+                "level": SARIF_LEVELS[f.severity],
+                "message": {
+                    "text": f"{f.title}\n\n{f.description}" if f.description else f.title
+                },
+                "partialFingerprints": {"thursec/fingerprint/v1": f.fingerprint},
+            }
+            uri = _sarif_uri(f.metadata.get("file"))
+            if uri is None:
+                props["target"] = f.target
+            else:
+                loc: dict[str, Any] = {"artifactLocation": {"uri": uri}}
+                line = f.metadata.get("line")
+                if isinstance(line, int) and not isinstance(line, bool) and line >= 1:
+                    loc["region"] = {"startLine": line}
+                result["locations"] = [{"physicalLocation": loc}]
+            result["properties"] = props
+            results.append(result)
+
+        return json.dumps(
+            {
+                "version": SARIF_VERSION,
+                "$schema": SARIF_SCHEMA,
+                "runs": [
+                    {
+                        "tool": {
+                            "driver": {"name": "ThurSec", "rules": list(rules.values())}
+                        },
+                        "results": results,
+                    }
+                ],
             },
             indent=2,
         )
