@@ -175,7 +175,12 @@ def _sarif_uri(raw: Any) -> str | None:
     """
     if not isinstance(raw, str) or not raw.strip():
         return None
-    text = raw.strip()
+    # Sem ``strip`` no caminho em si: espaço nas pontas faz PARTE do nome do
+    # arquivo (comum em arquivo vindo de ZIP ou do Windows, e criável em
+    # POSIX). Removê-lo apontava o alerta para um arquivo vizinho de nome
+    # parecido — o revisor abria uma linha benigna, concluía que a ferramenta
+    # errou, e o segredo de verdade seguia sem alerta.
+    text = raw
     # A barra invertida só separa caminho onde ela de fato separa. Em POSIX
     # ``bs\\x.env`` é UM arquivo, e trocar por ``/`` inventava um diretório que
     # não existe; ``c:x.env`` é um nome de arquivo legítimo, e a regra de letra
@@ -197,7 +202,16 @@ def _sarif_uri(raw: Any) -> str | None:
     # Percent-encode por segmento: sem isso um ``#`` ou ``?`` no nome trunca a
     # uri no leitor, e um ``%2e%2e`` literal no nome volta a ser ``..`` depois
     # de decodificado — a travessia que a checagem acima acabou de barrar.
-    return "/".join(quote(p, safe="") for p in parts)
+    #
+    # Encoda os BYTES, não o texto. Um nome de arquivo que não é UTF-8 válido
+    # chega aqui com surrogate solto (é como o ``os.walk`` devolve o byte cru,
+    # por surrogateescape), e ``quote`` sobre o texto estourava
+    # UnicodeEncodeError — relatório nenhum saía. O caminho de volta por
+    # ``surrogateescape`` recupera os bytes originais, que é justamente o que
+    # a RFC 3986 manda percent-encodar.
+    return "/".join(
+        quote(p.encode("utf-8", "surrogateescape"), safe="") for p in parts
+    )
 
 
 def _sarif_target(raw: Any) -> str:

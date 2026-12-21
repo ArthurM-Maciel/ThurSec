@@ -286,3 +286,26 @@ def test_alvo_absoluto_nao_vaza_o_layout_da_maquina():
     r2.add([f2])
     doc2 = json.loads(r2.to_sarif())
     assert doc2["runs"][0]["results"][0]["properties"]["target"] == "example.com:8443"
+
+
+def test_nome_de_arquivo_nao_utf8_nao_derruba_o_relatorio():
+    """Um byte inválido no nome do arquivo não pode impedir TODO o relatório.
+
+    `os.walk` devolve byte cru como surrogate solto (surrogateescape), e
+    `quote` sobre o texto estourava UnicodeEncodeError — nenhum SARIF saía.
+    macOS recusa criar esse nome, mas o CI e o Dockerfile são Linux, que é
+    exatamente onde o SARIF é gerado de verdade. Encodar os BYTES é também o
+    que a RFC 3986 manda.
+    """
+    assert _uri_de("cfg\udcff.env") == "cfg%FF.env"
+
+
+def test_espaco_nas_pontas_faz_parte_do_nome():
+    """`strip` no caminho apontava o alerta para o arquivo errado.
+
+    Com `config.env` (limpo) e `config.env ` (com o segredo) lado a lado, o
+    alerta abria no primeiro: o revisor via linha benigna, concluía que a
+    ferramenta errou, e o segredo seguia sem alerta.
+    """
+    assert _uri_de("config.env ") == "config.env%20"
+    assert _uri_de("\tconfig.env") == "%09config.env"

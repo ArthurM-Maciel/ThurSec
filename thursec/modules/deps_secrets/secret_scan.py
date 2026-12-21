@@ -12,8 +12,10 @@ so running the scanner doesn't itself write the secret into a report.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from ...core.context import RunContext
@@ -202,17 +204,19 @@ class SecretScan(Module):
             rel = _relpath(path, base)
             if is_excluded(rel, excludes):
                 continue
-            for lineno, line, name, value, sev in _scan_file(path):
+            for lineno, evidencia, name, value, sev in _scan_file(path):
+                # O id do segredo entra no título porque a identidade do achado
+                # é derivada dele: sem nada que separe, duas credenciais do
+                # mesmo tipo no mesmo arquivo colapsavam numa só em
+                # ``Report.add`` e a segunda sumia do relatório. Ver
+                # ``_discriminador`` para por que NÃO é o número da linha.
+                ident = _discriminador(value)
                 findings.append(
                     ctx.finding(
                         self.id,
-                        # A linha entra no título porque a identidade do
-                        # achado é derivada dele: sem ela, duas credenciais do
-                        # mesmo tipo no mesmo arquivo colapsavam numa só em
-                        # ``Report.add`` e a segunda sumia do relatório.
                         L(
-                            f"Possível {name} em {rel}:{lineno}",
-                            f"Possible {name} in {rel}:{lineno}",
+                            f"Possível {name} em {rel} #{ident}",
+                            f"Possible {name} in {rel} #{ident}",
                         ),
                         sev,
                         description=L(
@@ -221,7 +225,7 @@ class SecretScan(Module):
                             f"A string matching '{name}' was found in {rel} "
                             f"at line {lineno}.",
                         ),
-                        evidence=_redact_line(line, value),
+                        evidence=evidencia,
                         recommendation=L(
                             "Revogue/rotacione a credencial imediatamente, remova-a "
                             "do arquivo e expurgue-a do histórico de controle de "
@@ -279,6 +283,7 @@ def _scan_file(path: Path):
         return
 
     for lineno, line in enumerate(text.splitlines(), start=1):
+        achados: list[tuple[str, str, Severity]] = []
         for name, pattern, sev in _RULES:
             # finditer, não search: com ``search`` a segunda credencial do mesmo
             # tipo na mesma linha não era sequer vista.
@@ -293,7 +298,14 @@ def _scan_file(path: Path):
                 # formato válido.
                 if _is_known_example(value):
                     continue
-                yield lineno, line, name, value, sev
+                achados.append((name, value, sev))
+        if not achados:
+            continue
+        # Uma evidência por LINHA, não por achado: todos os achados da linha
+        # compartilham a mesma, e recalculá-la por achado era quadrático.
+        evidencia = _redigir(line, [v for _, v, _ in achados])
+        for name, value, sev in achados:
+            yield lineno, evidencia, name, value, sev
 
 
 # --- helpers ---------------------------------------------------------------
@@ -328,6 +340,64 @@ def _valores_sensiveis(line: str) -> list[str]:
     return encontrados
 
 
+_PEM_INICIO = re.compile(
+    r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
+)
+
+
+def _discriminador(value: str) -> str:
+    """Id curto e ESTÁVEL do segredo, para separar dois achados no mesmo arquivo.
+
+    Precisa fazer duas coisas ao mesmo tempo: separar duas credenciais
+    distintas, e sobreviver a um deslocamento de linha.
+
+    O número da linha falha no segundo ponto, e falha caro. ``fingerprint``
+    promete que o mesmo problema dá o mesmo id — é com isso que o ``diff``
+    decide o que foi resolvido. Com a linha no título, acrescentar um
+    comentário no topo do arquivo renomeava todo achado dele, e o ``diff``
+    passava a anunciar ``resolved`` para um segredo que continuava lá: um
+    falso positivo que *tranquiliza*. No SARIF é pior ainda, porque o
+    fingerprint é o que o code scanning usa para casar alerta entre execuções
+    — a triagem inteira (dispensas, comentários) se perderia a cada linha
+    deslocada.
+
+    O hash é do valor, então é estável onde quer que a credencial esteja, e
+    não publica nada: seis hex de um blake2s não voltam a ser o segredo.
+    """
+    return hashlib.blake2s(value.encode("utf-8", "replace"), digest_size=3).hexdigest()
+
+
+def _redigir(line: str, valores: Iterable[str]) -> str:
+    """A linha com toda credencial conhecida mascarada. Uma vez por linha.
+
+    Chamar isto por achado era quadrático em achados na mesma linha, e o laço
+    roda dentro de um módulo que o self-scan executa: uma linha minificada com
+    milhares de casamentos travava a varredura por horas. Todo achado de uma
+    linha compartilha a mesma evidência, então ela se calcula uma vez só.
+    """
+    line = line.strip()
+    # O corte do PEM vem ANTES de mascarar, porque mascarar o cabeçalho
+    # destrói o próprio marcador que o localiza.
+    #
+    # A regra de PEM casa só o cabeçalho, então o corpo da chave — que é a
+    # chave — não entra no conjunto de valores e saía em claro na evidência.
+    # Num .env de uma linha só, a forma mais comum de guardar PEM em variável
+    # de ambiente, dava para reconstruir o escalar privado lendo o relatório.
+    m = _PEM_INICIO.search(line)
+    if m:
+        line = line[: m.end()] + L(
+            " [corpo da chave omitido]", " [key body omitted]"
+        )
+    valores = set(valores)
+    if not valores:
+        return line[:200]
+    # Do mais longo para o mais curto: mascarar antes um valor que seja prefixo
+    # de outro deixaria o resto do mais longo em claro.
+    for v in sorted(valores, key=len, reverse=True):
+        line = line.replace(v, _mask(v))
+    return line[:200]
+
+
 def _redact_line(line: str, value: str) -> str:
     """A linha com **toda** credencial mascarada, não só a do próprio achado.
 
@@ -343,17 +413,10 @@ def _redact_line(line: str, value: str) -> str:
     redigida e o SARIF sobe para o code scanning do GitHub, então o vazamento
     não ficava num log local: virava dado publicado.
     """
-    line = line.strip()
     valores = set(_valores_sensiveis(line))
     if value:
         valores.add(value)
-    if not valores:
-        return line[:200]
-    # Do mais longo para o mais curto: mascarar antes um valor que seja prefixo
-    # de outro deixaria o resto do mais longo em claro.
-    for v in sorted(valores, key=len, reverse=True):
-        line = line.replace(v, _mask(v))
-    return line[:200]
+    return _redigir(line, valores)
 
 
 def _mask(value: str) -> str:

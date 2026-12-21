@@ -21,10 +21,10 @@
           "ruleId": "deps_secrets.secret_scan/AWS Secret Access Key",
           "level": "error",
           "message": {
-            "text": "Poss\u00edvel AWS Secret Access Key em .env:4\n\nUma string correspondente a 'AWS Secret Access Key' foi encontrada em .env na linha 4."
+            "text": "Poss\u00edvel AWS Secret Access Key em .env #4e5a57\n\nUma string correspondente a 'AWS Secret Access Key' foi encontrada em .env na linha 4."
           },
           "partialFingerprints": {
-            "thursec/fingerprint/v1": "a64e49dc270034ed"
+            "thursec/fingerprint/v1": "cf627d0ea5b76900"
           },
           "locations": [
             {
@@ -49,10 +49,10 @@
           "ruleId": "deps_secrets.secret_scan/AWS Access Key ID",
           "level": "error",
           "message": {
-            "text": "Poss\u00edvel AWS Access Key ID em .env:3\n\nUma string correspondente a 'AWS Access Key ID' foi encontrada em .env na linha 3."
+            "text": "Poss\u00edvel AWS Access Key ID em .env #395c79\n\nUma string correspondente a 'AWS Access Key ID' foi encontrada em .env na linha 3."
           },
           "partialFingerprints": {
-            "thursec/fingerprint/v1": "a1727111fb23881b"
+            "thursec/fingerprint/v1": "879d650c7180278e"
           },
           "locations": [
             {

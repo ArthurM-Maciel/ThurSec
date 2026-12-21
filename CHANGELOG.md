@@ -41,12 +41,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A second leaked credential vanished from the report.** Two secrets of the
   same kind in one file produced the same finding title, so they shared an
   identity and the second collapsed into the first during deduplication — a
-  false negative on a CRITICAL class, silent. Secret findings now carry the
-  line in the title (`Possible AWS Access Key ID in .env:4`), which both
-  separates them and tells the reader where to look. The scanner also moved
-  from "first match per line" to every match, so two credentials of the same
-  kind on one line are both reported. *Stored history: these findings get new
+  false negative on a CRITICAL class, silent. Secret findings now carry a short
+  id derived from the secret itself (`Possible AWS Access Key ID in .env
+  #a3f91c`). The id is deliberately *not* the line number: identity has to
+  survive a line shift, because `thursec diff` reads it to decide what was
+  resolved, and because GitHub code scanning matches alerts across runs by it.
+  Keyed on the line, adding one comment at the top of a file would report every
+  secret in it as resolved-and-new — a false positive that reassures, and a
+  wipe of the triage (dismissals, reviewer notes) on every alert. The line
+  stays in the finding's description, where a reader looks for it. The scanner
+  also moved from "first match per line" to every match, so two credentials on
+  one line are both found. *Stored history: secret findings get new
   fingerprints once, so a `--store` diff across this version shows them as new.*
+
+- **A private key was published in full.** The PEM rule matches only the
+  `-----BEGIN ... PRIVATE KEY-----` header, so the key body was not a "detected
+  value" and survived redaction untouched. In a one-line `.env` — the usual way
+  a PEM is held in an environment variable — the report carried enough of the
+  key to reconstruct the private scalar, in a finding whose own title said
+  "Private Key (PEM)". The body is now replaced with `[key body omitted]`.
+
+- **A minified bundle could hang the scan.** Evidence was rebuilt once per
+  finding, so K findings on one line cost O(K²): a 33 KB single-line file took
+  14 seconds, and the 1 MB file ceiling ran into days — inside the module the
+  self-scan gate runs. Every finding on a line shares one piece of evidence, so
+  it is now computed once per line.
+
+- **One bad byte in a filename killed the whole report.** A filename that is
+  not valid UTF-8 reaches the exporter as a lone surrogate (that is how
+  `os.walk` hands back the raw byte), and percent-encoding it raised
+  `UnicodeEncodeError` — no SARIF at all, not just no location. The bytes are
+  now encoded, which is what RFC 3986 asks for anyway. macOS refuses to create
+  such a name, but CI and the Dockerfile are Linux, where the SARIF is actually
+  produced.
+
+- **The alert could point at the wrong file.** Leading and trailing whitespace
+  was stripped from the path, but it is part of the filename — common in files
+  out of a ZIP or off Windows, and creatable on POSIX. With `config.env` and
+  `config.env ` side by side, the alert for the second opened on the first: the
+  reviewer saw a benign line, concluded the tool was wrong, and the real secret
+  kept no alert at all.
 
 - **Two scans of the same tree disagreed.** The report's sort key stopped at
   the target, so findings from one module about one target tied, and the
