@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -129,7 +130,7 @@ def test_arquivo_sem_linha_so_tem_artifact_location():
 @pytest.mark.parametrize(
     "bruto,uri",
     [
-        ("./src\\app.py", "src/app.py"),
+        ("./src/app.py", "src/app.py"),
         ("/etc/passwd", None),
         ("../fora.txt", None),
         ("a/../../b", None),
@@ -197,3 +198,91 @@ def test_cli_extensao_desconhecida_cita_sarif(tmp_path):
     with pytest.raises(SystemExit) as exc:
         cli._write_report(Report(), tmp_path / "x.xyz")
     assert ".sarif" in str(exc.value)
+
+
+# --- defesas levantadas pelo Adversário no PR #52 --------------------------
+def _uri_de(bruto: str):
+    f = Finding("m.x", "t", "T", Severity.LOW, metadata={"file": bruto, "line": 1})
+    report = Report()
+    report.add([f])
+    r = json.loads(report.to_sarif())["runs"][0]["results"][0]
+    if "locations" not in r:
+        return None
+    return r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+
+
+def test_barra_invertida_so_separa_onde_ela_separa():
+    """Em POSIX, ``bs\\x.env`` é UM arquivo, não ``bs/x.env``.
+
+    A normalização cega inventava um diretório que não existe, e quem abrisse o
+    relatório procuraria um caminho inexistente.
+    """
+    if os.name == "nt":
+        assert _uri_de("bs\\x.env") == "bs/x.env"
+    else:
+        assert _uri_de("bs\\x.env") == "bs%5Cx.env"
+
+
+def test_nome_com_dois_pontos_mantem_a_localizacao():
+    """``c:x.env`` em POSIX é nome de arquivo, não unidade do Windows."""
+    if os.name != "nt":
+        assert _uri_de("c:x.env") == "c%3Ax.env"
+    # O absoluto de verdade some nas duas plataformas.
+    assert _uri_de("C:\\Users\\x\\a.py") is None
+
+
+def test_uri_e_percent_encoded():
+    """Sem encodar, ``#`` e ``?`` truncam a uri no leitor."""
+    assert _uri_de("a#b.py") == "a%23b.py"
+    assert _uri_de("a?b.py") == "a%3Fb.py"
+    # E um ``%2e%2e`` literal no nome não pode voltar a ser ``..`` ao decodificar.
+    assert _uri_de("%2e%2e/x.py") == "%252e%252e/x.py"
+
+
+def test_ruleid_ignora_regra_que_nao_e_texto():
+    """``rule`` vindo como dict punha a repr do objeto dentro do ruleId."""
+    for ruim in ({"a": 1}, [1, 2], 0, "", "   "):
+        f = Finding("m.x", "t", "T", Severity.LOW, metadata={"rule": ruim})
+        report = Report()
+        report.add([f])
+        doc = json.loads(report.to_sarif())
+        _valida(doc)
+        assert doc["runs"][0]["results"][0]["ruleId"] == "m.x"
+
+
+def test_texto_hostil_nao_quebra_o_json():
+    """NUL, surrogate solto e campo gigante vêm do arquivo varrido, não de nós."""
+    f = Finding(
+        "m.x",
+        "t",
+        "T\x00itulo",
+        Severity.LOW,
+        description="\ud800 solto",
+        evidence="x" * 50_000,
+    )
+    report = Report()
+    report.add([f])
+    saida = report.to_sarif()
+    doc = json.loads(saida)  # precisa ser JSON válido
+    _valida(doc)
+    r = doc["runs"][0]["results"][0]
+    assert "\x00" not in r["message"]["text"]
+    assert "\ud800" not in saida
+    assert len(r["properties"]["evidence"]) <= 4000
+
+
+def test_alvo_absoluto_nao_vaza_o_layout_da_maquina():
+    """``properties.target`` sobe para o code scanning junto com o resto."""
+    f = Finding("m.x", "/Users/alguem/projetos/segredo-do-cliente", "T", Severity.LOW)
+    report = Report()
+    report.add([f])
+    doc = json.loads(report.to_sarif())
+    alvo = doc["runs"][0]["results"][0]["properties"]["target"]
+    assert alvo == "segredo-do-cliente"
+    assert "/Users/alguem" not in json.dumps(doc)
+    # Alvo de rede não tem esse problema e vai inteiro.
+    f2 = Finding("m.x", "example.com:8443", "T", Severity.LOW)
+    r2 = Report()
+    r2.add([f2])
+    doc2 = json.loads(r2.to_sarif())
+    assert doc2["runs"][0]["results"][0]["properties"]["target"] == "example.com:8443"

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Findings stayed in a terminal nobody was watching.** `-o relatorio.sarif`
+  now writes SARIF 2.1.0, the format GitHub code scanning ingests, so a CI run
+  publishes findings to a repository's Security tab and annotates the offending
+  line in the pull request. One `result` per finding, severity mapped to SARIF
+  `level`, the fingerprint in `partialFingerprints`, and no timestamp — two
+  runs over an unchanged tree produce byte-identical output. Validated offline
+  against a vendored copy of the 2.1.0 schema.
+
 - **`thursec run` could not fail a pipeline.** It exited 0 whether the scan
   found nothing or a critical hole, so wiring it into CI meant parsing the JSON
   report by hand. `--fail-on SEVERITY` (info, low, medium, high, critical;
@@ -19,6 +27,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   code is decided.
 
 ### Fixed
+
+- **The report printed secrets it promised to redact.** Evidence was masked one
+  value at a time, so a line carrying two credentials — `AWS_ACCESS_KEY_ID=...
+  AWS_SECRET_ACCESS_KEY=...`, the shape a deploy script writes — published each
+  one in clear text inside the *other* finding's evidence. The README promised
+  redacted evidence, and with SARIF the file is uploaded to code scanning, so a
+  leak here was publication, not a local log. Every credential detected on a
+  line is now masked in every piece of evidence quoting that line, longest
+  first so a short value that prefixes a longer one cannot leave its tail
+  exposed. Affected JSON, Markdown and HTML reports too.
+
+- **A second leaked credential vanished from the report.** Two secrets of the
+  same kind in one file produced the same finding title, so they shared an
+  identity and the second collapsed into the first during deduplication — a
+  false negative on a CRITICAL class, silent. Secret findings now carry the
+  line in the title (`Possible AWS Access Key ID in .env:4`), which both
+  separates them and tells the reader where to look. The scanner also moved
+  from "first match per line" to every match, so two credentials of the same
+  kind on one line are both reported. *Stored history: these findings get new
+  fingerprints once, so a `--store` diff across this version shows them as new.*
+
+- **Two scans of the same tree disagreed.** The report's sort key stopped at
+  the target, so findings from one module about one target tied, and the
+  tiebreak fell through to insertion order — which comes from `os.walk` and
+  varies by machine and filesystem. The order is now total.
+
+- **The report carried the operator's filesystem layout.** A finding with no
+  file put the raw target in `properties.target`, so scanning
+  `/Users/someone/clients/acme` shipped that path into a file uploaded to code
+  scanning. Local absolute paths are reduced to their final component; network
+  targets (host, URL) are unaffected. Report text is also stripped of NUL and
+  other C0 controls, lone surrogates — which make the JSON invalid for a strict
+  parser — and capped in length, since all three arrive from the scanned file
+  rather than from ThurSec. `artifactLocation.uri` is percent-encoded per
+  segment, so a `#` or `?` in a filename no longer truncates the URI and a
+  literal `%2e%2e` cannot decode back into a traversal. A backslash is treated
+  as a separator only on Windows: on POSIX `bs\x.env` is one file, not a
+  directory, and `c:x.env` keeps its location instead of being read as a drive.
 
 - **A bad TLS certificate was reported as if the host were unreachable.** Every
   failure in the TLS handshake collapsed into one MEDIUM "could not establish

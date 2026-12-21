@@ -206,9 +206,13 @@ class SecretScan(Module):
                 findings.append(
                     ctx.finding(
                         self.id,
+                        # A linha entra no título porque a identidade do
+                        # achado é derivada dele: sem ela, duas credenciais do
+                        # mesmo tipo no mesmo arquivo colapsavam numa só em
+                        # ``Report.add`` e a segunda sumia do relatório.
                         L(
-                            f"Possível {name} em {rel}",
-                            f"Possible {name} in {rel}",
+                            f"Possível {name} em {rel}:{lineno}",
+                            f"Possible {name} in {rel}:{lineno}",
                         ),
                         sev,
                         description=L(
@@ -276,19 +280,20 @@ def _scan_file(path: Path):
 
     for lineno, line in enumerate(text.splitlines(), start=1):
         for name, pattern, sev in _RULES:
-            m = pattern.search(line)
-            if not m:
-                continue
-            value = m.group(m.lastindex) if m.lastindex else m.group(0)
-            if name == _GENERIC_RULE_NAME and (
-                _entropy(value) < _MIN_ENTROPY_BITS or _is_placeholder(value)
-            ):
-                continue
-            # Vale para toda regra, inclusive as de formato: o que identifica
-            # uma chave de exemplo da AWS é justamente o formato válido.
-            if _is_known_example(value):
-                continue
-            yield lineno, line, name, value, sev
+            # finditer, não search: com ``search`` a segunda credencial do mesmo
+            # tipo na mesma linha não era sequer vista.
+            for m in pattern.finditer(line):
+                value = m.group(m.lastindex) if m.lastindex else m.group(0)
+                if name == _GENERIC_RULE_NAME and (
+                    _entropy(value) < _MIN_ENTROPY_BITS or _is_placeholder(value)
+                ):
+                    continue
+                # Vale para toda regra, inclusive as de formato: o que
+                # identifica uma chave de exemplo da AWS é justamente o
+                # formato válido.
+                if _is_known_example(value):
+                    continue
+                yield lineno, line, name, value, sev
 
 
 # --- helpers ---------------------------------------------------------------
@@ -303,17 +308,52 @@ def _entropy(s: str) -> float:
     return -sum((c / n) * math.log2(c / n) for c in counts.values())
 
 
-def _redact_line(line: str, value: str) -> str:
-    """Return *line* with *value* masked, keeping only a short head/tail.
+def _valores_sensiveis(line: str) -> list[str]:
+    """Toda credencial detectável nesta linha, pelas mesmas regras da varredura.
 
-    e.g. ``AKIAIOSFODNN7EXAMPLE`` -> ``AKIA************MPLE`` — enough to locate
-    the secret, never enough to use it.
+    Separado de ``_scan_file`` porque a redação precisa conhecer a linha
+    inteira, não só o achado que está sendo emitido.
+    """
+    encontrados: list[str] = []
+    for name, pattern, _sev in _RULES:
+        for m in pattern.finditer(line):
+            value = m.group(m.lastindex) if m.lastindex else m.group(0)
+            if name == _GENERIC_RULE_NAME and (
+                _entropy(value) < _MIN_ENTROPY_BITS or _is_placeholder(value)
+            ):
+                continue
+            if _is_known_example(value):
+                continue
+            encontrados.append(value)
+    return encontrados
+
+
+def _redact_line(line: str, value: str) -> str:
+    """A linha com **toda** credencial mascarada, não só a do próprio achado.
+
+    e.g. ``AKIAIOSFODNN7EXAMPLE`` -> ``AKIA************MPLE`` — o bastante para
+    localizar o segredo, nunca para usá-lo.
+
+    Mascarar só o valor do achado deixava a linha
+
+        AWS_ACCESS_KEY_ID=<chave> AWS_SECRET_ACCESS_KEY=<segredo>
+
+    publicar o segredo em claro na evidência do achado da chave, e a chave em
+    claro na evidência do achado do segredo. O README promete evidência
+    redigida e o SARIF sobe para o code scanning do GitHub, então o vazamento
+    não ficava num log local: virava dado publicado.
     """
     line = line.strip()
-    if not value:
+    valores = set(_valores_sensiveis(line))
+    if value:
+        valores.add(value)
+    if not valores:
         return line[:200]
-    redacted = _mask(value)
-    return line.replace(value, redacted)[:200]
+    # Do mais longo para o mais curto: mascarar antes um valor que seja prefixo
+    # de outro deixaria o resto do mais longo em claro.
+    for v in sorted(valores, key=len, reverse=True):
+        line = line.replace(v, _mask(v))
+    return line[:200]
 
 
 def _mask(value: str) -> str:

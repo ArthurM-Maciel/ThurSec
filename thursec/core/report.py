@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import quote
 
 from .finding import Finding, Severity
 from .i18n import L, Lf
@@ -140,22 +142,77 @@ SARIF_LEVELS: dict[Severity, str] = {
 }
 
 
+# Controles C0 que nenhum leitor de JSON/SARIF trata bem, menos tab, LF e CR.
+_CONTROLES = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _texto_seguro(valor: Any, limite: int = 4000) -> str:
+    """Texto que um leitor estrito de JSON e o code scanning aceitam.
+
+    Três coisas que um arquivo varrido consegue injetar num relatório e que
+    quebram o consumidor, não o ThurSec:
+
+    * **surrogate solto** — ``json.dumps`` o escreve como ``\\udXXX`` e o
+      resultado não é JSON válido para um parser estrito;
+    * **NUL e outros controles** — passam pelo JSON e fazem o upload do code
+      scanning ser recusado;
+    * **campo gigante** — uma linha minificada de 2 MB não é informação, é o
+      que estoura o limite de tamanho do upload.
+    """
+    texto = valor if isinstance(valor, str) else str(valor)
+    # Ida e volta por UTF-8 troca surrogate solto por "?" em vez de estourar.
+    texto = texto.encode("utf-8", "replace").decode("utf-8", "replace")
+    texto = _CONTROLES.sub("", texto)
+    return texto[:limite]
+
+
 def _sarif_uri(raw: Any) -> str | None:
     """Caminho relativo seguro para ``artifactLocation.uri``, ou ``None``.
 
-    Barras ``/``, sem ``file://``, sem caminho absoluto, sem ``..``. Se não der
-    para garantir isso, melhor não dar localização do que dar uma que vaza o
-    layout da máquina de quem rodou.
+    Sem ``file://``, sem caminho absoluto, sem ``..``. Se não der para garantir
+    isso, melhor não dar localização do que dar uma que vaza o layout da
+    máquina de quem rodou.
     """
     if not isinstance(raw, str) or not raw.strip():
         return None
-    text = raw.strip().replace("\\", "/")
-    if "://" in text or text.startswith("/") or re.match(r"^[A-Za-z]:", text):
+    text = raw.strip()
+    # A barra invertida só separa caminho onde ela de fato separa. Em POSIX
+    # ``bs\\x.env`` é UM arquivo, e trocar por ``/`` inventava um diretório que
+    # não existe; ``c:x.env`` é um nome de arquivo legítimo, e a regra de letra
+    # de unidade descartava a localização dele.
+    # Caminho absoluto do Windows é inequívoco em qualquer plataforma: letra de
+    # unidade seguida de separador. Esse some sempre, porque leva o layout da
+    # máquina junto. Já ``c:x.env``, sem separador depois dos dois pontos, é
+    # nome de arquivo legítimo em POSIX — e a regra antiga descartava a
+    # localização dele.
+    if re.match(r"^[A-Za-z]:[\\/]", text):
+        return None
+    if os.name == "nt":
+        text = text.replace("\\", "/")
+    if "://" in text or text.startswith("/"):
         return None
     parts = [p for p in PurePosixPath(text).parts if p != "."]
     if not parts or ".." in parts:
         return None
-    return "/".join(parts)
+    # Percent-encode por segmento: sem isso um ``#`` ou ``?`` no nome trunca a
+    # uri no leitor, e um ``%2e%2e`` literal no nome volta a ser ``..`` depois
+    # de decodificado — a travessia que a checagem acima acabou de barrar.
+    return "/".join(quote(p, safe="") for p in parts)
+
+
+def _sarif_target(raw: Any) -> str:
+    """O alvo sem o layout da máquina de quem rodou.
+
+    Um caminho absoluto em ``properties.target`` leva o diretório pessoal do
+    operador para dentro de um arquivo que sobe para o code scanning. Alvo de
+    rede (host, URL) não tem esse problema e vai inteiro.
+    """
+    texto = _texto_seguro(raw, 512).strip()
+    if not texto:
+        return texto
+    if texto.startswith(("/", "~")) or re.match(r"^[A-Za-z]:[\\/]", texto):
+        return PurePosixPath(texto.replace("\\", "/")).name or "."
+    return texto
 
 
 def _tally(findings: list[Finding]) -> dict[str, int]:
@@ -238,8 +295,19 @@ class Report:
         )
 
     def sorted(self) -> list[Finding]:
+        # Ordem TOTAL. Com a chave parando em ``target``, achados do mesmo
+        # módulo sobre o mesmo alvo empatavam, e o desempate virava a ordem de
+        # inserção — que vem do ``os.walk`` e muda entre máquinas e sistemas de
+        # arquivos. Dois relatórios do mesmo repositório não batiam.
         return sorted(
-            self.collapsed(), key=lambda f: (-int(f.severity), f.module, f.target)
+            self.collapsed(),
+            key=lambda f: (
+                -int(f.severity),
+                f.module,
+                f.target,
+                f.title,
+                f.fingerprint,
+            ),
         )
 
     def counts(self) -> dict[str, int]:
@@ -271,34 +339,49 @@ class Report:
         não há ``locations`` e o alvo vai em ``properties``.
 
         Só sai a evidência que o módulo já redigiu; nada é recomputado aqui.
-        Determinístico: sem timestamp.
+
+        Determinístico de ponta a ponta: sem timestamp, e a ordem de
+        ``sorted()`` é total — antes o desempate vinha do ``os.walk`` e dois
+        relatórios do mesmo repositório não batiam entre máquinas.
+
+        Todo texto passa por :func:`_texto_seguro`, e ``properties.target`` por
+        :func:`_sarif_target`: este arquivo sobe para o code scanning, então
+        nem o conteúdo varrido nem o layout da máquina de quem rodou podem
+        viajar junto.
         """
         rules: dict[str, dict[str, Any]] = {}
         results: list[dict[str, Any]] = []
         for f in self.sorted():
+            # Só uma regra em texto compõe o ruleId. ``rule`` vem do metadata
+            # de um módulo e já chegou como dict: o f-string produzia um
+            # ``ruleId`` com a repr do objeto dentro.
             rule = f.metadata.get("rule")
-            rule_id = f"{f.module}/{rule}" if rule else f.module
+            rule_id = (
+                f"{f.module}/{rule}"
+                if isinstance(rule, str) and rule.strip()
+                else f.module
+            )
+            rule_id = _texto_seguro(rule_id, 200)
             rules.setdefault(rule_id, {"id": rule_id})
 
             props: dict[str, Any] = {"module": f.module, "severity": f.severity.name}
             if f.recommendation:
-                props["recommendation"] = f.recommendation
+                props["recommendation"] = _texto_seguro(f.recommendation)
             if f.evidence:
-                props["evidence"] = f.evidence
+                props["evidence"] = _texto_seguro(f.evidence)
             if f.references:
-                props["references"] = list(f.references)
+                props["references"] = [_texto_seguro(r, 512) for r in f.references]
 
+            texto = f"{f.title}\n\n{f.description}" if f.description else f.title
             result: dict[str, Any] = {
                 "ruleId": rule_id,
                 "level": SARIF_LEVELS[f.severity],
-                "message": {
-                    "text": f"{f.title}\n\n{f.description}" if f.description else f.title
-                },
+                "message": {"text": _texto_seguro(texto)},
                 "partialFingerprints": {"thursec/fingerprint/v1": f.fingerprint},
             }
             uri = _sarif_uri(f.metadata.get("file"))
             if uri is None:
-                props["target"] = f.target
+                props["target"] = _sarif_target(f.target)
             else:
                 loc: dict[str, Any] = {"artifactLocation": {"uri": uri}}
                 line = f.metadata.get("line")
