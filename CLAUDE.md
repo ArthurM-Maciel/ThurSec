@@ -25,6 +25,57 @@ O Arthur audita depois, pelo CHANGELOG. Por isso a entrada de CHANGELOG não é
 burocracia: **é o canal de auditoria dele.** Ela descreve o problema do
 operador, não a mudança de código.
 
+## Uma rodada por issue
+
+**Decidido em 21/12/2026,** depois de quatro PRs para a issue #34 — #49, #50,
+#51 e #52 — um por madrugada, nenhum mesclado, com o mesmo achado do Adversário
+em pé nos quatro. A regra acima diz o que fazer **nesta** rodada e não dizia
+nada sobre a rodada anterior já estar parada pelo mesmo motivo. Isto fecha esse
+vão. Nada aqui afrouxa a regra de cima: achado do Adversário em aberto continua
+impedindo o merge.
+
+**Antes de abrir PR, procure PR aberto para a mesma issue:**
+
+```bash
+gh pr list --state open --json number,title,headRefName,url
+```
+
+Achou um? **Não abra outro.** O PR aberto é desta rodada também:
+
+1. `git fetch && git checkout <branch dele>` — e trabalhe ali.
+2. Empurre no mesmo branch. O PR se atualiza sozinho.
+
+Nome de branch que já existe é **sinal de parada, não obstáculo**. Não
+desambigue com sufixo (`-2`, timestamp, hash): foi assim que o #52 nasceu, e o
+sufixo escondeu que a rodada estava repetindo o trabalho da anterior.
+
+Se o PR aberto estiver mesmo superado, feche-o dizendo no fechamento qual o
+substitui — e só então abra o novo.
+
+## O que destrava um PR aberto
+
+Um PR que você abriu é seu até ser mesclado ou fechado. Enquanto estiver
+aberto, **ele é a primeira tarefa da rodada seguinte**, antes de qualquer
+código novo. Em ordem:
+
+1. **Conflito com a base** → resolva.
+2. **Portão vermelho** → conserte. Nunca afrouxando (ver acima).
+3. **Achado do Adversário** → é trabalho, não recado. Corrija pelo volante:
+   falso positivo vira caso em `tests/corpus/` primeiro, depois o detector.
+4. **Comentário de revisor** → responda um a um: corrija, ou recuse com
+   argumento escrito.
+5. **Verde e sem nada em aberto** → mescle, conforme a autonomia acima.
+
+**Só uma coisa espera o Arthur: decisão que é dele** — mudança de escopo, de
+contrato público ou de desenho. Escreva a pergunta no PR em uma frase, com as
+opções, e pare. Achado técnico do Adversário **não é** decisão dele: é item 3.
+
+**Quando a rodada anterior já parou nessa mesma pergunta e ela segue sem
+resposta:** não abra nada e não mexa nessa issue. Pegue o próximo item da fila,
+ou termine a rodada reportando que a issue está bloqueada esperando a resposta.
+Repetir o trabalho para parar no mesmo lugar não é persistência — é ruído que
+esconde o bloqueio real.
+
 ## Os cinco portões
 
 **Um comando só. Não rode os cinco à mão:**
