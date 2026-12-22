@@ -19,7 +19,7 @@ from .core.dashboard import render_dashboard
 from .core.engine import Engine, Registry
 from .core.finding import Severity
 from .core.i18n import SUPPORTED_LANGS, L, Lf, init_lang_from_env, set_lang
-from .core.module import Category, Intensity, Module
+from .core.module import Category, Intensity, Module, ModuleResult
 from .core.report import Report, collapse_changes, collapse_rows
 from .core.scope import Scope, ScopeError
 from .core.store import FindingStore, StoreError
@@ -476,21 +476,23 @@ async def _cmd_run(registry: Registry, args: argparse.Namespace) -> int:
 
     print(Lf("Rodando {n} módulo(s) contra {t}\n",
              "Running {n} module(s) against {t}\n", n=len(modules), t=args.target))
-    for m in modules:
-        result = await engine.run_module(m, args.target)
+    def _show(result: ModuleResult) -> None:
+        mid = result.module
         if result.skipped:
             print(Lf("  ~ {mid}: PULADO — {r}", "  ~ {mid}: SKIPPED — {r}",
-                     mid=m.id, r=result.skip_reason))
-            continue
+                     mid=mid, r=result.skip_reason))
+            return
         if not result.ok:
             print(Lf("  ! {mid}: ERRO — {e}", "  ! {mid}: ERROR — {e}",
-                     mid=m.id, e=result.error))
-            continue
+                     mid=mid, e=result.error))
+            return
         report.add(result.findings)
         notable = [f for f in result.findings if f.severity.name != "INFO"]
         print(Lf("  ✓ {mid}: {n} finding(s), {k} notável(is)",
                  "  ✓ {mid}: {n} finding(s), {k} notable",
-                 mid=m.id, n=len(result.findings), k=len(notable)))
+                 mid=mid, n=len(result.findings), k=len(notable)))
+
+    await engine.run_all(modules, args.target, on_result=_show)
 
     print("\n" + L("Resumo: ", "Summary: ")
           + ", ".join(f"{k} {v}" for k, v in report.counts().items()))

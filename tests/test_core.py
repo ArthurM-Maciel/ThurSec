@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from thursec.core import i18n
@@ -491,3 +493,232 @@ def test_bandeira_uniforme_continua_colapsando():
 
     assert len(report.collapsed()) == 1
     assert report.counts()["HIGH"] == 1
+
+
+# --- Engine.run_all ----------------------------------------------------------
+def _fake(mid: str, level: Intensity, body):
+    attrs = {"id": mid, "name": mid, "category": Category.RECON, "intensity": level}
+
+    async def run(self, ctx):
+        return await body(ctx)
+
+    return type("_M", (Module,), {**attrs, "run": run})()
+
+
+@pytest.mark.asyncio
+async def test_run_all_runs_non_intrusive_modules_concurrently():
+    barrier = asyncio.Barrier(3)
+
+    async def body(ctx):
+        await barrier.wait()  # em série, ninguém passaria daqui
+        return []
+
+    mods = [_fake(f"test.c{i}", Intensity.PASSIVE, body) for i in range(3)]
+    results = await asyncio.wait_for(
+        Engine(Registry()).run_all(mods, "example.com", concurrency=3), timeout=2
+    )
+    assert [r.ok for r in results] == [True, True, True]
+
+
+@pytest.mark.asyncio
+async def test_run_all_respects_concurrency_ceiling():
+    running = 0
+    peak = 0
+
+    async def body(ctx):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        running -= 1
+        return []
+
+    mods = [_fake(f"test.p{i}", Intensity.PASSIVE, body) for i in range(5)]
+    await Engine(Registry()).run_all(mods, "example.com", concurrency=2)
+    assert peak == 2
+
+
+@pytest.mark.asyncio
+async def test_run_all_intrusive_never_overlaps_any_other_module():
+    events: list[tuple[str, str]] = []
+
+    def make(mid: str, intensity: Intensity):
+        async def body(ctx):
+            events.append(("start", mid))
+            for _ in range(5):
+                await asyncio.sleep(0)
+            events.append(("end", mid))
+            return []
+
+        return _fake(mid, intensity, body)
+
+    mods = [
+        make("test.a", Intensity.PASSIVE),
+        make("test.i1", Intensity.INTRUSIVE),
+        make("test.b", Intensity.PASSIVE),
+        make("test.i2", Intensity.INTRUSIVE),
+        make("test.c", Intensity.ACTIVE),
+    ]
+    eng = Engine(Registry(), scope=_scope(), options={"confirm_intrusive": True})
+    results = await eng.run_all(mods, "x.example")
+    assert all(r.ok for r in results)
+
+    active: set[str] = set()
+    for kind, mid in events:
+        if kind == "start":
+            if mid.startswith("test.i"):
+                assert not active
+            assert not any(a.startswith("test.i") for a in active)
+            active.add(mid)
+        else:
+            active.discard(mid)
+    assert {m for k, m in events if k == "start"} == {m.id for m in mods}
+
+
+@pytest.mark.asyncio
+async def test_run_all_returns_results_in_input_order():
+    gate = asyncio.Event()
+
+    async def slow(ctx):
+        await gate.wait()
+        return []
+
+    async def fast(ctx):
+        gate.set()
+        return []
+
+    mods = [
+        _fake("test.slow", Intensity.PASSIVE, slow),
+        _fake("test.fast", Intensity.PASSIVE, fast),
+    ]
+    finished: list[str] = []
+    results = await asyncio.wait_for(
+        Engine(Registry()).run_all(
+            mods, "example.com", on_result=lambda r: finished.append(r.module)
+        ),
+        timeout=2,
+    )
+    assert [r.module for r in results] == ["test.slow", "test.fast"]
+    assert finished == ["test.fast", "test.slow"]  # callback na ordem de término
+
+
+@pytest.mark.asyncio
+async def test_run_all_isolates_module_failure():
+    async def boom(ctx):
+        raise RuntimeError("quebrou")
+
+    async def fine(ctx):
+        return []
+
+    mods = [
+        _fake("test.boom", Intensity.PASSIVE, boom),
+        _fake("test.fine", Intensity.PASSIVE, fine),
+    ]
+    results = await Engine(Registry()).run_all(mods, "example.com")
+    assert not results[0].ok and "quebrou" in results[0].error
+    assert results[1].ok
+
+
+@pytest.mark.asyncio
+async def test_run_all_calls_on_result_once_per_module_including_skipped():
+    async def fine(ctx):
+        return []
+
+    mods = [
+        _fake("test.ok", Intensity.PASSIVE, fine),
+        _fake("test.act", Intensity.ACTIVE, fine),  # sem escopo: pulado
+    ]
+    seen: list[str] = []
+    results = await Engine(Registry()).run_all(
+        mods, "example.com", on_result=lambda r: seen.append(r.module)
+    )
+    assert sorted(seen) == ["test.act", "test.ok"]
+    assert results[1].skipped
+
+
+@pytest.mark.asyncio
+async def test_run_all_callback_failure_finishes_in_flight_but_never_starts_intrusive():
+    """Saída quebrada: o que já roda termina (nada órfão), mas INTRUSIVE não começa."""
+    done: list[str] = []
+
+    async def slow(ctx):
+        await asyncio.sleep(0.05)
+        done.append("slow")
+        return []
+
+    async def fast(ctx):
+        done.append("fast")
+        return []
+
+    async def intrusive(ctx):
+        done.append("intrusive")
+        return []
+
+    mods = [
+        _fake("test.slow", Intensity.PASSIVE, slow),
+        _fake("test.fast", Intensity.PASSIVE, fast),
+        _fake("test.i", Intensity.INTRUSIVE, intrusive),
+    ]
+
+    def cb(r):
+        if r.module == "test.fast":
+            raise RuntimeError("boom")
+
+    engine = Engine(Registry(), scope=_scope(), options={"confirm_intrusive": True})
+    with pytest.raises(RuntimeError, match="boom"):
+        await engine.run_all(mods, "x.example", on_result=cb)
+    # quando run_all levanta, nada ficou rodando em segundo plano...
+    assert sorted(done) == ["fast", "slow"]
+    # ...e a confirmação INTRUSIVE, dada para uma execução observada, não vale
+    # depois que a saída quebrou.
+    assert "intrusive" not in done
+
+
+@pytest.mark.asyncio
+async def test_run_all_callback_failure_keeps_every_error():
+    barrier = asyncio.Barrier(2)  # os dois em voo antes de qualquer callback
+
+    async def fine(ctx):
+        await asyncio.wait_for(barrier.wait(), 2)
+        return []
+
+    mods = [_fake(f"test.{c}", Intensity.PASSIVE, fine) for c in "ab"]
+
+    def cb(r):
+        raise RuntimeError("cb-" + r.module)
+
+    with pytest.raises(RuntimeError) as exc:
+        await Engine(Registry()).run_all(mods, "example.com", on_result=cb)
+    notes = " ".join(getattr(exc.value, "__notes__", []))
+    assert "cb-test.a" in str(exc.value) + notes
+    assert "cb-test.b" in str(exc.value) + notes
+
+
+class _Boom(BaseException):
+    """BaseException que não é Exception (ex.: de biblioteca de terceiros)."""
+
+
+@pytest.mark.asyncio
+async def test_run_all_base_exception_cancels_in_flight_siblings():
+    done: list[str] = []
+    started = asyncio.Event()
+
+    async def slow(ctx):
+        started.set()
+        await asyncio.sleep(0.2)
+        done.append("slow")
+        return []
+
+    async def boom(ctx):
+        await asyncio.wait_for(started.wait(), 2)
+        raise _Boom()
+
+    mods = [
+        _fake("test.slow", Intensity.PASSIVE, slow),
+        _fake("test.boom", Intensity.PASSIVE, boom),
+    ]
+    with pytest.raises(_Boom):
+        await Engine(Registry()).run_all(mods, "example.com")
+    await asyncio.sleep(0.4)  # se algo ficou órfão, termina aqui
+    assert done == []
