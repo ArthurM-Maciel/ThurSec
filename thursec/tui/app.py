@@ -34,7 +34,7 @@ from textual.widgets.selection_list import Selection
 from ..core.engine import Engine, Registry
 from ..core.finding import Finding, Severity
 from ..core.i18n import L, init_lang_from_env
-from ..core.module import Category, Intensity, Module
+from ..core.module import Category, Intensity, Module, ModuleResult
 from ..core.report import Report
 from ..core.scope import Scope, ScopeError
 
@@ -400,32 +400,34 @@ class ThurSecApp(App):
             )
         )
         try:
-            for module in modules:
-                result = await engine.run_module(module, target)
+            def _show(result: ModuleResult) -> None:
+                mid = result.module
                 if result.skipped:
                     log.write(
-                        f"  [#ffd23f]~ {module.id} "
+                        f"  [#ffd23f]~ {mid} "
                         f"{L('PULADO', 'SKIPPED')}[/] "
                         f"[#7d8597]({L('trava de escopo', 'scope gate')})[/] — "
                         f"{result.skip_reason}"
                     )
-                    continue
+                    return
                 if not result.ok:
                     log.write(
-                        f"  [#ff4d6d]! {module.id} "
+                        f"  [#ff4d6d]! {mid} "
                         f"{L('ERRO', 'ERROR')}[/] — {result.error}"
                     )
-                    continue
+                    return
                 self._add_findings(result.findings)
                 notable = sum(1 for f in result.findings if f.severity > Severity.INFO)
                 log.write(
                     L(
-                        f"  [#5ad1a0]✓ {module.id}[/] — "
+                        f"  [#5ad1a0]✓ {mid}[/] — "
                         f"{len(result.findings)} achado(s), {notable} notável(is)",
-                        f"  [#5ad1a0]✓ {module.id}[/] — "
+                        f"  [#5ad1a0]✓ {mid}[/] — "
                         f"{len(result.findings)} finding(s), {notable} notable",
                     )
                 )
+
+            await engine.run_all(modules, target, on_result=_show)
             log.write(L("[bold #5ad1a0]✔ execução concluída.[/]",
                         "[bold #5ad1a0]✔ run complete.[/]"))
         finally:

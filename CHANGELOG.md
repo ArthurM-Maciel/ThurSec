@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A scan with several modules took the sum of all of them.** `thursec run`
+  and the TUI ran modules one at a time, so `-c config_audit` waited for every
+  module in turn. Non-intrusive modules now run in parallel (up to 4 at a time)
+  and intrusive ones run alone, after the rest, never alongside anything else.
+  Every module still goes through the same scope gate and intrusive
+  confirmation. The progress lines now appear in the order modules finish; the
+  report and its JSON are unchanged, because findings are sorted on output.
+  Not in this entry: a hard per-module timeout and cleanup of child processes
+  on Ctrl-C are still open, and the TUI still does not run intrusive modules.
+
 ### Added
 
 - **`thursec run` could not fail a pipeline.** It exited 0 whether the scan
