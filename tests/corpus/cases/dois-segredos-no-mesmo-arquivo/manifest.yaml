@@ -1,0 +1,27 @@
+name: dois-segredos-no-mesmo-arquivo
+origin: >-
+  Forma real de um .env exportado por script de deploy: duas credenciais na
+  mesma linha, e uma terceira do mesmo tipo mais abaixo. Valores gerados em
+  tempo de teste. Caso levantado pelo papel Adversário no PR #52, que notou
+  que duas chaves do mesmo tipo no mesmo arquivo colapsavam num achado só —
+  ou seja, a segunda credencial vazada não era reportada.
+  Atenção: este caso prova o ARQUIVO (as duas chaves estão em linhas
+  diferentes). O caso da mesma LINHA fica em
+  tests/test_vazamento_de_segredo.py, porque o corpus pontua os achados crus
+  do módulo e a deduplicação só acontece depois, no Report.
+modules: [deps_secrets.secret_scan]
+materialize:
+  __CHAVE_AWS__: aws_access_key_id
+  __CHAVE_AWS_2__: aws_access_key_id
+  __SEGREDO_AWS__: aws_secret_access_key
+expect:
+  # Duas chaves do mesmo tipo, em linhas diferentes, são DOIS achados.
+  - module: deps_secrets.secret_scan
+    title_matches: "AWS Access Key ID"
+    severity_at_least: HIGH
+  - module: deps_secrets.secret_scan
+    title_matches: "AWS Access Key ID"
+    severity_at_least: HIGH
+  - module: deps_secrets.secret_scan
+    title_matches: "AWS Secret Access Key"
+    severity_at_least: CRITICAL

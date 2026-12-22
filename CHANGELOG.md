@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Findings stayed in a terminal nobody was watching.** `-o relatorio.sarif`
+  now writes SARIF 2.1.0, the format GitHub code scanning ingests, so a CI run
+  publishes findings to a repository's Security tab and annotates the offending
+  line in the pull request. One `result` per finding, severity mapped to SARIF
+  `level`, the fingerprint in `partialFingerprints`, and no timestamp — two
+  runs over an unchanged tree produce byte-identical output. Validated offline
+  against a vendored copy of the 2.1.0 schema.
+
 - **`thursec run` could not fail a pipeline.** It exited 0 whether the scan
   found nothing or a critical hole, so wiring it into CI meant parsing the JSON
   report by hand. `--fail-on SEVERITY` (info, low, medium, high, critical;
@@ -29,6 +37,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flag nothing changes. Code 2 stays for usage errors, skipped or errored
   modules never fail the run, and `-o`/`--store` are written before the exit
   code is decided.
+
+### Fixed
+
+- **The report printed secrets it promised to redact.** Evidence was masked one
+  value at a time, so a line carrying two credentials — `AWS_ACCESS_KEY_ID=...
+  AWS_SECRET_ACCESS_KEY=...`, the shape a deploy script writes — published each
+  one in clear text inside the *other* finding's evidence. The README promised
+  redacted evidence, and with SARIF the file is uploaded to code scanning, so a
+  leak here was publication, not a local log. Every credential detected on a
+  line is now masked in every piece of evidence quoting that line, longest
+  first so a short value that prefixes a longer one cannot leave its tail
+  exposed. Affected JSON, Markdown and HTML reports too.
+
+- **A private key was published in full.** The PEM rule matches only the
+  `-----BEGIN ... PRIVATE KEY-----` header, so the key body was not a "detected
+  value" and survived redaction untouched. In a one-line `.env` — the usual way
+  a PEM is held in an environment variable — the report carried enough of the
+  key to reconstruct the private scalar, in a finding whose own title said
+  "Private Key (PEM)". The body is now replaced with `[key body omitted]` —
+  but only when there is a body: marking unconditionally made the report
+  assert that key material had been redacted where there was none (a guard
+  clause, a README telling you *not* to commit the key, a test constant), and
+  a reviewer who used to dismiss those by reading the evidence had to open the
+  file to find out the tool was wrong.
+
+- **A minified bundle could hang the scan.** Evidence was rebuilt once per
+  finding, so K findings on one line cost O(K²): a 33 KB single-line file took
+  14 seconds, and the 1 MB file ceiling ran into days — inside the module the
+  self-scan gate runs. Every finding on a line shares one piece of evidence, so
+  it is now computed once per line.
+
+- **One bad byte in a filename killed the whole report.** A filename that is
+  not valid UTF-8 reaches the exporter as a lone surrogate (that is how
+  `os.walk` hands back the raw byte), and percent-encoding it raised
+  `UnicodeEncodeError` — no SARIF at all, not just no location. The bytes are
+  now encoded, which is what RFC 3986 asks for anyway. macOS refuses to create
+  such a name, but CI and the Dockerfile are Linux, where the SARIF is actually
+  produced.
+
+- **The alert could point at the wrong file.** Leading and trailing whitespace
+  was stripped from the path, but it is part of the filename — common in files
+  out of a ZIP or off Windows, and creatable on POSIX. With `config.env` and
+  `config.env ` side by side, the alert for the second opened on the first: the
+  reviewer saw a benign line, concluded the tool was wrong, and the real secret
+  kept no alert at all.
+
+- **Two scans of the same tree disagreed.** The report's sort key stopped at
+  the target, so findings from one module about one target tied, and the
+  tiebreak fell through to insertion order — which comes from `os.walk` and
+  varies by machine and filesystem. The order is now total.
+
+- **The report carried the operator's filesystem layout.** A finding with no
+  file put the raw target in `properties.target`, so scanning
+  `/Users/someone/clients/acme` shipped that path into a file uploaded to code
+  scanning. Local absolute paths are reduced to their final component; network
+  targets (host, URL) are unaffected. Report text is also stripped of NUL and
+  other C0 controls, lone surrogates — which make the JSON invalid for a strict
+  parser — and capped in length, since all three arrive from the scanned file
+  rather than from ThurSec. `artifactLocation.uri` is percent-encoded per
+  segment, so a `#` or `?` in a filename no longer truncates the URI and a
+  literal `%2e%2e` cannot decode back into a traversal. A backslash is treated
+  as a separator only on Windows: on POSIX `bs\x.env` is one file, not a
+  directory, and `c:x.env` keeps its location instead of being read as a drive.
+
+### Known
+
+- **Two secrets of the same kind in one file are still reported as one.** A
+  finding's identity is derived from its title, and the title does not tell
+  them apart, so the second collapses into the first during deduplication — a
+  silent false negative on a CRITICAL class. Three separators were tried in
+  this round and each failed differently: the **line number** breaks identity
+  on every edit to the file (adding one comment at the top makes `diff`
+  announce `resolved` for a secret that is still there, and wipes code-scanning
+  triage); a **hash of the value** is constant for `Private Key (PEM)`, the one
+  rule without a capture group, so it reopens the collapse precisely in the
+  CRITICAL class, collides within ~3,800 tries at 24 bits, and published in the
+  title works as an oracle that recovers low-entropy secrets. Choosing between
+  them changes a public contract — identity lives in the `--store` SQLite, in
+  SARIF `partialFingerprints`, and in what `diff` means — so it is tracked in
+  #35 rather than decided here.
 
 ### Fixed
 

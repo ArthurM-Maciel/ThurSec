@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from ...core.context import RunContext
@@ -202,7 +203,20 @@ class SecretScan(Module):
             rel = _relpath(path, base)
             if is_excluded(rel, excludes):
                 continue
-            for lineno, line, name, value, sev in _scan_file(path):
+            # ``_value`` fica sem uso enquanto a identidade do achado não
+            # distingue dois segredos do mesmo tipo (ver a limitação logo
+            # abaixo e a #35). O gerador segue devolvendo-o porque é dele
+            # que qualquer separador vai sair.
+            for lineno, evidencia, name, _value, sev in _scan_file(path):
+                # LIMITAÇÃO CONHECIDA, em aberto na #35: a identidade do achado
+                # sai do título, então duas credenciais do mesmo tipo no mesmo
+                # arquivo colapsam numa só em ``Report.add`` e a segunda não
+                # aparece no relatório. Três separadores foram tentados e os
+                # três falharam de formas diferentes — número da linha quebra a
+                # identidade a cada edição do arquivo, e hash do valor é
+                # constante para PEM (que não tem grupo de captura), colide em
+                # 24 bits e vira oráculo para segredo de baixa entropia.
+                # Escolher o separador é decisão de contrato, não de detector.
                 findings.append(
                     ctx.finding(
                         self.id,
@@ -217,7 +231,7 @@ class SecretScan(Module):
                             f"A string matching '{name}' was found in {rel} "
                             f"at line {lineno}.",
                         ),
-                        evidence=_redact_line(line, value),
+                        evidence=evidencia,
                         recommendation=L(
                             "Revogue/rotacione a credencial imediatamente, remova-a "
                             "do arquivo e expurgue-a do histórico de controle de "
@@ -275,20 +289,29 @@ def _scan_file(path: Path):
         return
 
     for lineno, line in enumerate(text.splitlines(), start=1):
+        achados: list[tuple[str, str, Severity]] = []
         for name, pattern, sev in _RULES:
-            m = pattern.search(line)
-            if not m:
-                continue
-            value = m.group(m.lastindex) if m.lastindex else m.group(0)
-            if name == _GENERIC_RULE_NAME and (
-                _entropy(value) < _MIN_ENTROPY_BITS or _is_placeholder(value)
-            ):
-                continue
-            # Vale para toda regra, inclusive as de formato: o que identifica
-            # uma chave de exemplo da AWS é justamente o formato válido.
-            if _is_known_example(value):
-                continue
-            yield lineno, line, name, value, sev
+            # finditer, não search: com ``search`` a segunda credencial do mesmo
+            # tipo na mesma linha não era sequer vista.
+            for m in pattern.finditer(line):
+                value = m.group(m.lastindex) if m.lastindex else m.group(0)
+                if name == _GENERIC_RULE_NAME and (
+                    _entropy(value) < _MIN_ENTROPY_BITS or _is_placeholder(value)
+                ):
+                    continue
+                # Vale para toda regra, inclusive as de formato: o que
+                # identifica uma chave de exemplo da AWS é justamente o
+                # formato válido.
+                if _is_known_example(value):
+                    continue
+                achados.append((name, value, sev))
+        if not achados:
+            continue
+        # Uma evidência por LINHA, não por achado: todos os achados da linha
+        # compartilham a mesma, e recalculá-la por achado era quadrático.
+        evidencia = _redigir(line, [v for _, v, _ in achados])
+        for name, value, sev in achados:
+            yield lineno, evidencia, name, value, sev
 
 
 # --- helpers ---------------------------------------------------------------
@@ -303,17 +326,90 @@ def _entropy(s: str) -> float:
     return -sum((c / n) * math.log2(c / n) for c in counts.values())
 
 
-def _redact_line(line: str, value: str) -> str:
-    """Return *line* with *value* masked, keeping only a short head/tail.
+def _valores_sensiveis(line: str) -> list[str]:
+    """Toda credencial detectável nesta linha, pelas mesmas regras da varredura.
 
-    e.g. ``AKIAIOSFODNN7EXAMPLE`` -> ``AKIA************MPLE`` — enough to locate
-    the secret, never enough to use it.
+    Separado de ``_scan_file`` porque a redação precisa conhecer a linha
+    inteira, não só o achado que está sendo emitido.
+    """
+    encontrados: list[str] = []
+    for name, pattern, _sev in _RULES:
+        for m in pattern.finditer(line):
+            value = m.group(m.lastindex) if m.lastindex else m.group(0)
+            if name == _GENERIC_RULE_NAME and (
+                _entropy(value) < _MIN_ENTROPY_BITS or _is_placeholder(value)
+            ):
+                continue
+            if _is_known_example(value):
+                continue
+            encontrados.append(value)
+    return encontrados
+
+
+# Corpo de PEM: base64 contíguo longo o bastante para ser material de chave.
+_CORPO_PEM = re.compile(r"[A-Za-z0-9+/]{32,}")
+
+_PEM_INICIO = re.compile(
+    r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
+)
+
+
+def _redigir(line: str, valores: Iterable[str]) -> str:
+    """A linha com toda credencial conhecida mascarada. Uma vez por linha.
+
+    Chamar isto por achado era quadrático em achados na mesma linha, e o laço
+    roda dentro de um módulo que o self-scan executa: uma linha minificada com
+    milhares de casamentos travava a varredura por horas. Todo achado de uma
+    linha compartilha a mesma evidência, então ela se calcula uma vez só.
     """
     line = line.strip()
-    if not value:
+    # O corte do PEM vem ANTES de mascarar, porque mascarar o cabeçalho
+    # destrói o próprio marcador que o localiza.
+    #
+    # A regra de PEM casa só o cabeçalho, então o corpo da chave — que é a
+    # chave — não entra no conjunto de valores e saía em claro na evidência.
+    # Num .env de uma linha só, a forma mais comum de guardar PEM em variável
+    # de ambiente, dava para reconstruir o escalar privado lendo o relatório.
+    m = _PEM_INICIO.search(line)
+    # Só quando há corpo DE VERDADE depois do cabeçalho. Marcar sempre fazia o
+    # relatório afirmar que houve material de chave onde não houve — numa
+    # guarda `if linha.startswith("-----BEGIN ...")`, num README que manda NÃO
+    # commitar a chave, numa constante de teste. O revisor descartava esses em
+    # dois segundos lendo a evidência; com a marca, precisa abrir o arquivo
+    # para descobrir que a ferramenta mentiu. Ruído é pior que ausência.
+    if m and _CORPO_PEM.search(line[m.end() :]):
+        line = line[: m.end()] + L(
+            " [corpo da chave omitido]", " [key body omitted]"
+        )
+    valores = set(valores)
+    if not valores:
         return line[:200]
-    redacted = _mask(value)
-    return line.replace(value, redacted)[:200]
+    # Do mais longo para o mais curto: mascarar antes um valor que seja prefixo
+    # de outro deixaria o resto do mais longo em claro.
+    for v in sorted(valores, key=len, reverse=True):
+        line = line.replace(v, _mask(v))
+    return line[:200]
+
+
+def _redact_line(line: str, value: str) -> str:
+    """A linha com **toda** credencial mascarada, não só a do próprio achado.
+
+    e.g. ``AKIAIOSFODNN7EXAMPLE`` -> ``AKIA************MPLE`` — o bastante para
+    localizar o segredo, nunca para usá-lo.
+
+    Mascarar só o valor do achado deixava a linha
+
+        AWS_ACCESS_KEY_ID=<chave> AWS_SECRET_ACCESS_KEY=<segredo>
+
+    publicar o segredo em claro na evidência do achado da chave, e a chave em
+    claro na evidência do achado do segredo. O README promete evidência
+    redigida e o SARIF sobe para o code scanning do GitHub, então o vazamento
+    não ficava num log local: virava dado publicado.
+    """
+    valores = set(_valores_sensiveis(line))
+    if value:
+        valores.add(value)
+    return _redigir(line, valores)
 
 
 def _mask(value: str) -> str:
