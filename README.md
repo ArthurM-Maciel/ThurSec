@@ -212,6 +212,17 @@ rather than glossed over — a missing or truncated fuse sentinel is reported as
 **unknown**, never as "insecure", and a fuse is a build-time default, so a
 finding is exposure, not confirmed exploitation.
 
+`config_audit.iam_policy` reads IAM policy JSON files on disk (a file, or a
+directory searched recursively; a bare document or the `get-policy-version`
+envelope) and flags `Allow` statements with `Action` `"*"` on `Resource` `"*"`
+(CRITICAL), `NotAction` (HIGH) and `iam:*` / `*:*` (HIGH). It never contacts AWS
+or the network, which is why it is PASSIVE; any target that is not an existing
+file or directory (a hostname, say) is left alone:
+
+```bash
+thursec run ./policies -m config_audit.iam_policy
+```
+
 ## Writing a module
 
 A module is one class. The engine discovers it, handles scope, timing and

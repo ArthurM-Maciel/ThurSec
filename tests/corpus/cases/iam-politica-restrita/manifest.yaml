@@ -1,0 +1,10 @@
+name: iam-politica-restrita
+origin: >-
+  Política gerenciada AmazonS3ReadOnlyAccess, JSON do bloco da política copiado
+  sem alteração de
+  https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonS3ReadOnlyAccess.html
+  (AWS Managed Policy Reference), obtido em 2026-12-23.
+modules: [config_audit.iam_policy]
+# Action com curinga parcial (s3:Get*) e Resource "*" é uma política de leitura
+# legítima. Qualquer achado acima de INFO aqui é falso positivo.
+expect: []
