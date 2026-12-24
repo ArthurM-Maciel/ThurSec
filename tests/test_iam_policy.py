@@ -146,3 +146,125 @@ def test_diretorio_respeita_exclude(tmp_path):
     _policy(fx, {"Effect": "Allow", "Action": "*", "Resource": "*"})
     assert _run(tmp_path, exclude="tests/*") == []
     assert len(_run(tmp_path)) == 1
+
+
+# --- achados do Adversário (PR #60) ----------------------------------------
+def test_fifo_nao_trava(tmp_path):
+    import os
+
+    fifo = tmp_path / "x.json"
+    os.mkfifo(fifo)
+    (finding,) = _run(fifo)  # explícito, não regular: INFO, sem abrir o arquivo
+    assert finding.severity is Severity.INFO
+    assert _run(tmp_path) == []
+
+
+def test_symlink_para_dispositivo_nao_e_lido(tmp_path):
+    (tmp_path / "x.json").symlink_to("/dev/zero")
+    assert _run(tmp_path) == []
+
+
+def test_aninhamento_profundo_nao_derruba_e_nao_perde_achados(tmp_path):
+    _policy(tmp_path, {"Effect": "Allow", "Action": "*", "Resource": "*"}, name="a.json")
+    (tmp_path / "b.json").write_text("[" * 100_000 + "]" * 100_000)
+    assert [x.severity for x in _run(tmp_path)] == [Severity.CRITICAL]
+    (finding,) = _run(tmp_path / "b.json")
+    assert finding.severity is Severity.INFO
+
+
+@pytest.mark.parametrize("enc", ["utf-8-sig", "utf-16"])
+def test_bom_utf8_e_utf16_sao_lidos(tmp_path, enc):
+    doc = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]}
+    f = tmp_path / "ps.json"
+    f.write_bytes(json.dumps(doc).encode(enc))
+    assert [x.severity for x in _run(f)] == [Severity.CRITICAL]
+
+
+def test_action_curinga_com_notresource_e_critical(tmp_path):
+    f = _policy(
+        tmp_path,
+        {"Effect": "Allow", "Action": "*", "NotResource": "arn:aws:s3:::example-bucket/*"},
+    )
+    assert [x.severity for x in _run(f)] == [Severity.CRITICAL]
+
+
+@pytest.mark.parametrize("key", ["PolicyDocument", "AssumeRolePolicyDocument"])
+def test_envelope_get_role_policy(tmp_path, key):
+    doc = {"Version": "2012-10-17", "Statement": {"Effect": "Allow", "Action": "*", "Resource": "*"}}
+    f = tmp_path / "r.json"
+    f.write_text(json.dumps({"RoleName": "example", "PolicyName": "p", key: doc}))
+    found = [x.severity for x in _run(f) if x.severity > Severity.INFO]
+    assert found == ([Severity.CRITICAL] if key == "PolicyDocument" else [])
+
+
+def test_resource_arn_curinga_total_conta_como_admin(tmp_path):
+    f = _policy(tmp_path, {"Effect": "Allow", "Action": "*", "Resource": "arn:aws:*"})
+    assert [x.severity for x in _run(f)] == [Severity.CRITICAL]
+
+
+def test_scp_nao_e_admin(tmp_path):
+    inner = json.dumps({"Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})
+    summary = {"Id": "p-FullAWSAccess", "Type": "SERVICE_CONTROL_POLICY"}
+    f = tmp_path / "s.json"
+    f.write_text(json.dumps({"Policy": {"PolicySummary": summary, "Content": inner}}))
+    assert _run(f) == []
+
+
+def test_arquivo_acima_do_limite_diz_o_motivo(tmp_path, monkeypatch):
+    from thursec.modules.config_audit import iam_policy
+
+    monkeypatch.setattr(iam_policy, "_MAX_BYTES", 10)
+    f = _policy(tmp_path, {"Effect": "Allow", "Action": "*", "Resource": "*"})
+    (finding,) = _run(f)
+    assert finding.severity is Severity.INFO
+    assert "limit" in finding.description.lower()
+
+
+def test_limite_de_arquivos_avisa_que_a_varredura_ficou_incompleta(tmp_path, monkeypatch):
+    from thursec.modules.config_audit import iam_policy
+
+    monkeypatch.setattr(iam_policy, "_MAX_FILES", 3)
+    for i in range(5):
+        (tmp_path / f"a{i}.json").write_text('{"name": "x"}')
+    _policy(tmp_path, {"Effect": "Allow", "Action": "*", "Resource": "*"}, name="z.json")
+    findings = _run(tmp_path)
+    assert any(x.severity is Severity.INFO and "incomplete" in x.title.lower() for x in findings)
+
+
+def test_envelope_describe_policy_sem_tipo_scp_e_lido(tmp_path):
+    inner = json.dumps({"Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})
+    summary = {"Id": "p-exemplo", "Type": "TAG_POLICY"}  # não é teto de permissões
+    f = tmp_path / "s.json"
+    f.write_text(json.dumps({"Policy": {"PolicySummary": summary, "Content": inner}}))
+    assert [x.severity for x in _run(f)] == [Severity.CRITICAL]
+
+
+@pytest.mark.parametrize(
+    "arn", ["arn:aws:*:*:*:*", "arn:*:*:*:*:*", "arn:aws-cn:*", "arn:aws:*:*:*:*:*"]
+)
+def test_arn_curinga_em_todos_os_segmentos_e_todos_os_recursos(tmp_path, arn):
+    f = _policy(tmp_path, {"Effect": "Allow", "Action": "*", "Resource": arn})
+    assert [x.severity for x in _run(f)] == [Severity.CRITICAL]
+
+
+@pytest.mark.parametrize("arn", ["arn:aws:s3:::*", "arn:aws:*:*:123456789012:*", "arn:aws:iam::*:role/x"])
+def test_arn_curinga_parcial_nao_e_todos_os_recursos(tmp_path, arn):
+    f = _policy(tmp_path, {"Effect": "Allow", "Action": "*", "Resource": arn})
+    assert _run(f) == []
+
+
+def test_surrogate_solitario_nao_chega_ao_relatorio(tmp_path):
+    f = tmp_path / "s.json"
+    f.write_text('{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*","Sid":"\\ud800"}]}')
+    (finding,) = _run(f)
+    finding.evidence.encode("utf-8")  # não pode levantar UnicodeEncodeError
+
+
+def test_diretorio_avisa_de_json_grande_demais_em_vez_de_calar(tmp_path, monkeypatch):
+    from thursec.modules.config_audit import iam_policy
+
+    monkeypatch.setattr(iam_policy, "_MAX_BYTES", 10)
+    _policy(tmp_path, {"Effect": "Allow", "Action": "*", "Resource": "*"})
+    findings = _run(tmp_path)
+    assert [x.severity for x in findings] == [Severity.INFO]
+    assert "incomplete" in findings[0].title.lower()

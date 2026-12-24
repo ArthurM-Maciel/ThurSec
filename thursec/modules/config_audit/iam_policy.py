@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -57,6 +58,7 @@ _MAX_FILES = 5000
 _SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".tox"}
 _EVIDENCE_LIMIT = 1500
 _DOC = "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html#grant-least-privilege"
+_PARTITIONS = {"*", "aws", "aws-cn", "aws-us-gov", "aws-iso", "aws-iso-b"}
 _NOTACTION_DOC = (
     "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notaction.html"
 )
@@ -88,9 +90,9 @@ class IamPolicy(Module):
             return []
         try:
             path = Path(raw).expanduser()
-            if path.is_file():
-                return self._audit_file(ctx, path, explicit=True)
             if not path.is_dir():
+                if path.exists():  # a file, or a FIFO/device (judged, never opened)
+                    return self._audit_file(ctx, path, explicit=True)
                 return []  # a hostname or a missing path: not our subject
         except (OSError, ValueError):
             return []
@@ -98,7 +100,9 @@ class IamPolicy(Module):
         excludes = parse_excludes(ctx.options.get("exclude"))
         findings: list[Finding] = []
         seen = 0
-        for root, dirs, files in os.walk(path):
+        unlistable: list[str] = []
+        oversized: list[str] = []
+        for root, dirs, files in os.walk(path, onerror=lambda e: unlistable.append(str(e.filename))):
             dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
             for fname in sorted(files):
                 if not fname.lower().endswith(".json"):
@@ -108,15 +112,30 @@ class IamPolicy(Module):
                     continue
                 seen += 1
                 if seen > _MAX_FILES:
+                    findings.append(self._incomplete(ctx, path, "files"))
                     return findings
-                findings.extend(self._audit_file(ctx, full, explicit=False))
+                got = self._audit_file(ctx, full, explicit=False, oversized=oversized)
+                findings.extend(got)
+        if oversized:
+            findings.append(self._incomplete(ctx, path, "big", oversized))
+        if unlistable:
+            findings.append(self._incomplete(ctx, path, "dirs", unlistable))
         return findings
 
     # --- one file ----------------------------------------------------------
-    def _audit_file(self, ctx: RunContext, path: Path, *, explicit: bool) -> list[Finding]:
-        statements = _load_statements(path)
+    def _audit_file(
+        self,
+        ctx: RunContext,
+        path: Path,
+        *,
+        explicit: bool,
+        oversized: list[str] | None = None,
+    ) -> list[Finding]:
+        statements, reason = _load_statements(path)
+        if statements is None and reason == "too_big" and oversized is not None:
+            oversized.append(str(path))
         if statements is None:
-            return [self._ignored(ctx, path)] if explicit else []
+            return [self._ignored(ctx, path, reason)] if explicit else []
         findings: list[Finding] = []
         for idx, stmt in enumerate(statements):
             findings.extend(self._audit_statement(ctx, path, idx, stmt))
@@ -134,7 +153,10 @@ class IamPolicy(Module):
         meta = {"file": str(path), "statement_index": idx}
         out: list[Finding] = []
 
-        admin = "*" in actions and "*" in resources
+        # NotResource widens the grant to everything outside the listed ARNs.
+        admin = "*" in actions and (
+            any(_all_resources(r) for r in resources) or "NotResource" in stmt
+        )
         if admin:
             out.append(
                 ctx.finding(
@@ -146,10 +168,15 @@ class IamPolicy(Module):
                     Severity.CRITICAL,
                     description=L(
                         "Este statement concede todas as ações em todos os "
-                        "recursos: quem assumir esta política é administrador "
-                        "da conta.",
+                        "recursos: anexada a uma identidade (usuário, grupo ou "
+                        "role), quem a assumir é administrador da conta. Se "
+                        "este documento é uma SCP ou RCP, ele só limita o teto "
+                        "de permissões e este é o padrão de toda organização.",
                         "This statement grants every action on every resource: "
-                        "whoever holds this policy is an account administrator.",
+                        "attached to an identity (user, group or role), whoever "
+                        "holds it is an account administrator. If this document "
+                        "is an SCP or RCP it only sets the permission ceiling, "
+                        "and this is the default of every organization.",
                     ),
                     evidence=evidence,
                     recommendation=L(
@@ -233,21 +260,79 @@ class IamPolicy(Module):
             )
         return out
 
-    def _ignored(self, ctx: RunContext, path: Path) -> Finding:
+    def _incomplete(
+        self, ctx: RunContext, path: Path, why: str, detail: list[str] | None = None
+    ) -> Finding:
+        if why == "files":
+            desc = L(
+                f"A varredura parou após {_MAX_FILES} arquivos .json: o que "
+                "veio depois não foi lido. Aponte um subdiretório ou use "
+                "--opt exclude=.",
+                f"The scan stopped after {_MAX_FILES} .json files: whatever "
+                "came after was not read. Point at a subdirectory or use "
+                "--opt exclude=.",
+            )
+        elif why == "big":
+            listed = ", ".join(sorted(set(detail or []))[:10])
+            desc = L(
+                f"Arquivos acima de {_MAX_BYTES} bytes, não lidos: {listed}.",
+                f"Files over {_MAX_BYTES} bytes, not read: {listed}.",
+            )
+        else:
+            listed = ", ".join(sorted(set(detail or []))[:10])
+            desc = L(
+                f"Diretórios que não puderam ser listados: {listed}.",
+                f"Directories that could not be listed: {listed}.",
+            )
+        return ctx.finding(
+            self.id,
+            L("Varredura incompleta: nem tudo foi lido", "Scan incomplete: not everything was read"),
+            Severity.INFO,
+            description=desc,
+            evidence=str(path),
+            metadata={"file": str(path), "reason": why},
+        )
+
+    def _ignored(self, ctx: RunContext, path: Path, reason: str = "invalid") -> Finding:
+        if reason == "too_big":
+            desc = L(
+                f"O arquivo passa do limite de {_MAX_BYTES} bytes e não foi lido.",
+                f"The file exceeds the {_MAX_BYTES}-byte limit and was not read.",
+            )
+        elif reason == "not_regular":
+            desc = L(
+                "Não é um arquivo regular (pipe, dispositivo ou similar); não foi aberto.",
+                "Not a regular file (pipe, device or similar); it was not opened.",
+            )
+        else:
+            desc = L(
+                "O arquivo não é JSON válido ou não tem 'Statement'.",
+                "The file is not valid JSON or has no 'Statement'.",
+            )
         return ctx.finding(
             self.id,
             L("Arquivo ignorado: não é uma política IAM", "File ignored: not an IAM policy"),
             Severity.INFO,
-            description=L(
-                "O arquivo não é JSON válido ou não tem 'Statement'.",
-                "The file is not valid JSON or has no 'Statement'.",
-            ),
+            description=desc,
             evidence=str(path),
             metadata={"file": str(path)},
         )
 
 
 # --- helpers ---------------------------------------------------------------
+def _all_resources(arn: str) -> bool:
+    """``*``, or an ARN whose every segment after the partition is ``*``."""
+    if arn == "*":
+        return True
+    parts = arn.split(":")
+    return (
+        len(parts) >= 3
+        and parts[0] == "arn"
+        and parts[1] in _PARTITIONS
+        and all(p == "*" for p in parts[2:])
+    )
+
+
 def _as_list(value: object) -> list[str]:
     if isinstance(value, str):
         return [value]
@@ -258,29 +343,54 @@ def _as_list(value: object) -> list[str]:
 
 def _evidence(where: str, stmt: dict[str, Any]) -> str:
     text = json.dumps(stmt, indent=2, ensure_ascii=False)
+    text = text.encode("utf-8", "replace").decode("utf-8")  # lone surrogates break reports
     if len(text) > _EVIDENCE_LIMIT:
         text = text[:_EVIDENCE_LIMIT] + "\n... (truncated)"
     return f"{where}\n{text}"
 
 
-def _load_statements(path: Path) -> list[dict[str, Any]] | None:
-    """Return the policy's statements, or None if the file is not a policy."""
+def _load_statements(path: Path) -> tuple[list[dict[str, Any]] | None, str]:
+    """Return ``(statements, reason)``; statements is None if not a policy.
+
+    ``reason`` says why: "invalid", "too_big" or "not_regular". Reading is
+    bounded and never opens a FIFO or device (a symlink to /dev/zero is a
+    device once resolved).
+    """
     try:
-        if path.stat().st_size > _MAX_BYTES:
-            return None
-        doc: object = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # UnicodeDecodeError and JSONDecodeError are ValueErrors
-        return None
-    return _statements_of(doc)
+        st = path.stat()  # follows symlinks: judges the real target
+        if not stat.S_ISREG(st.st_mode):
+            return None, "not_regular"
+        if st.st_size > _MAX_BYTES:
+            return None, "too_big"
+        with path.open("rb") as fh:
+            raw = fh.read(_MAX_BYTES + 1)
+        if len(raw) > _MAX_BYTES:
+            return None, "too_big"
+        # json.loads(bytes) detects UTF-8/UTF-8-BOM/UTF-16/UTF-32 (PowerShell
+        # redirects write UTF-16 with BOM).
+        doc: object = json.loads(raw)
+    except (OSError, ValueError, RecursionError):  # JSONDecodeError/UnicodeDecodeError are ValueErrors
+        return None, "invalid"
+    return _statements_of(doc), "invalid"
 
 
 def _statements_of(doc: object) -> list[dict[str, Any]] | None:
+    if isinstance(doc, dict) and isinstance(doc.get("Policy"), dict):
+        # `aws organizations describe-policy`. An SCP/RCP sets a ceiling and
+        # grants nothing, so its Allow statements are not audited here.
+        summary = doc["Policy"].get("PolicySummary")
+        kind = summary.get("Type") if isinstance(summary, dict) else None
+        if kind in ("SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY"):
+            return []
+        doc = doc["Policy"].get("Content", doc)  # the document, as a JSON string
     if isinstance(doc, dict) and isinstance(doc.get("PolicyVersion"), dict):
         doc = doc["PolicyVersion"].get("Document")
-    if isinstance(doc, str):  # get-policy-version via API can URL-encode it
+    elif isinstance(doc, dict) and "PolicyDocument" in doc:
+        doc = doc["PolicyDocument"]  # get-role-policy / get-user-policy / get-group-policy
+    if isinstance(doc, str):  # the API can URL-encode it
         try:
             doc = json.loads(unquote(doc))
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
     if not isinstance(doc, dict):
         return None
