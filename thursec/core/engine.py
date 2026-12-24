@@ -7,10 +7,12 @@ can accidentally skip it.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 import pkgutil
 import time
+from collections.abc import Callable
 from typing import Any
 
 from .context import RunContext, scoped_options
@@ -83,6 +85,82 @@ class Engine:
         self.registry = registry
         self.scope = scope
         self.options: dict[str, Any] = options or {}
+
+    async def run_all(
+        self,
+        modules: list[Module],
+        target: str,
+        *,
+        concurrency: int = 4,
+        on_result: Callable[[ModuleResult], None] | None = None,
+    ) -> list[ModuleResult]:
+        """Run ``modules`` against ``target`` and return results in input order.
+
+        Non-INTRUSIVE modules run concurrently, at most ``concurrency`` at a
+        time. INTRUSIVE modules run one by one *after* that phase finishes, so
+        an intrusive module never overlaps any other module. Every module goes
+        through ``run_module`` (same scope gate and confirmation). A module that
+        fails never cancels its siblings and no module exception propagates;
+        an external cancellation still does. ``on_result`` is called (sync) as
+        each module finishes; if it raises, modules already running finish, no
+        new module starts, and the first error is re-raised (others as notes).
+        """
+        if concurrency < 1:
+            raise ValueError("concurrency must be >= 1")
+        results: list[ModuleResult | None] = [None] * len(modules)
+        sem = asyncio.Semaphore(concurrency)
+        callback_errors: list[Exception] = []
+
+        async def one(index: int, module: Module) -> None:
+            try:
+                result = await self.run_module(module, target)
+            except Exception as e:  # defensive: never sink the siblings
+                result = ModuleResult(
+                    module=module.id, ok=False, error=f"{type(e).__name__}: {e}"
+                )
+            results[index] = result
+            if on_result is not None:
+                try:
+                    on_result(result)
+                except Exception as e:
+                    # A failing callback (broken output) must not orphan the
+                    # modules already running, so we let them finish. But
+                    # nothing new starts: an INTRUSIVE confirmation was given
+                    # for an observed run, not for one nobody can follow.
+                    callback_errors.append(e)
+
+        async def limited(index: int, module: Module) -> None:
+            async with sem:
+                if callback_errors:
+                    return
+                await one(index, module)
+
+        indexed = list(enumerate(modules))
+        tasks = [
+            asyncio.ensure_future(limited(i, m))
+            for i, m in indexed
+            if m.intensity != Intensity.INTRUSIVE
+        ]
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            # Anything that is not a plain Exception (cancellation included)
+            # must not leave siblings running in the background.
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        for i, m in indexed:
+            if callback_errors:
+                break
+            if m.intensity == Intensity.INTRUSIVE:
+                await one(i, m)
+        if callback_errors:
+            first = callback_errors[0]
+            for extra in callback_errors[1:]:
+                first.add_note(f"also: {type(extra).__name__}: {extra}")
+            raise first
+        return [r for r in results if r is not None]
 
     async def run_module(self, module: Module, target: str) -> ModuleResult:
         # Barrier 1 — scope gate: active/intrusive modules require an
