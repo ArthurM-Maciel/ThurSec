@@ -1,0 +1,11 @@
+name: iam-scp-fullawsaccess
+origin: >-
+  SCP gerenciada FullAWSAccess. O conteúdo da política é o publicado em
+  https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps_examples.html
+  (AWS Organizations User Guide), obtido em 2026-12-24; o envelope é o formato
+  de saída de `aws organizations describe-policy`, montado a partir da
+  documentação da API (não é captura de uma conta real).
+modules: [config_audit.iam_policy]
+# SCP/RCP limita permissões, não concede: Allow * em * é o padrão que toda
+# organização tem anexado. Achado CRITICAL aqui é falso positivo (adversário, #60).
+expect: []

@@ -1,0 +1,11 @@
+name: iam-admin-wildcard
+origin: >-
+  Política gerenciada AdministratorAccess, JSON do bloco da política copiado
+  sem alteração de
+  https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AdministratorAccess.html
+  (AWS Managed Policy Reference), obtido em 2026-12-23.
+modules: [config_audit.iam_policy]
+expect:
+  - module: config_audit.iam_policy
+    title_matches: 'Action.*\*.*Resource'
+    severity_at_least: CRITICAL
