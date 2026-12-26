@@ -13,7 +13,10 @@ to the terminal. This replaces that with:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import os
 import shutil
+import signal
 from dataclasses import dataclass
 
 
@@ -36,6 +39,22 @@ class CommandResult:
     @property
     def ok(self) -> bool:
         return self.returncode == 0 and not self.timed_out
+
+
+def _kill_tree(proc: asyncio.subprocess.Process) -> None:
+    """SIGKILL the tool and everything it spawned (nmap/nuclei fork children).
+
+    The process is started as its own session leader, so its pid is the pgid.
+    Falls back to killing only the direct child where killpg doesn't exist.
+    Tolerates a process that is already gone.
+    """
+    if proc.returncode is not None:  # already reaped: pid/pgid may be reused
+        return
+    with contextlib.suppress(ProcessLookupError):
+        if hasattr(os, "killpg"):
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
 
 
 class CommandRunner:
@@ -69,6 +88,7 @@ class CommandRunner:
             stdin=asyncio.subprocess.PIPE if input_text is not None else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
         try:
             stdout_b, stderr_b = await asyncio.wait_for(
@@ -76,9 +96,15 @@ class CommandRunner:
                 timeout=timeout,
             )
         except TimeoutError:
-            proc.kill()
+            _kill_tree(proc)
             await proc.wait()
             return CommandResult(args, returncode=-1, stdout="", stderr="", timed_out=True)
+        finally:
+            # Cancellation (Ctrl-C) or any other exit: never leave the tool
+            # running against the target, and reap it so no zombie remains.
+            if proc.returncode is None:
+                _kill_tree(proc)
+                await asyncio.shield(proc.wait())
 
         return CommandResult(
             args=args,
